@@ -1,0 +1,388 @@
+import * as THREE from 'three';
+import { canvasTex, randomSequence } from './graphics.js';
+
+const lots = [
+  { x: -81, z: 54, yaw: Math.PI, height: .12, width: 120, depth: 30, paint: [364, 94, 6], stands: [-48, -40, -16, -8, 16, 32] },
+  { x: -66, z: -57, yaw: 0, height: .22, width: 72, depth: 30, paint: [804, 282, 6], stands: [-24, -16, 8, 16] },
+  { x: 117, z: -54, yaw: 0, height: .20, width: 96, depth: 30, paint: [292, 282, 6], stands: [-40, -32, -8, 0, 8, 32, 40] },
+  { x: 219, z: -54, yaw: 0, height: .30, width: 48, depth: 30, paint: [876, 94, 6], stands: [-16, -8, 8, 16] },
+];
+const pad = { x: 271.5, z: 0, yaw: -Math.PI / 2, height: .22, width: 54, depth: 33, paint: [220, 510, 8] };
+const slope = .004;
+const mapWidth = 1024, mapHeight = 648;
+
+// The boundaries follow the three-meter terrain grid beyond the rails.
+function prepareLot({ terrain }, clearings, lot) {
+  const { x, z, yaw, height, width, depth } = lot;
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const across = (a, b) => (a - x) * sin + (b - z) * cos;
+  const margin = (a, b) => Math.max(Math.abs((a - x) * cos - (b - z) * sin) - width / 2,
+    Math.abs(across(a, b)) - depth / 2);
+  clearings.push((a, b, r) => margin(a, -b) < r + 1);
+  const points = terrain.attributes.position;
+  for (let i = 0; i < points.count; i++) {
+    const a = points.getX(i), b = points.getZ(i);
+    const d = margin(a, b);
+    if (d >= 6) continue;
+    const target = height - slope * across(a, b) - .058;
+    points.setY(i, THREE.MathUtils.lerp(target, points.getY(i), THREE.MathUtils.smoothstep(d, 0, 6)));
+  }
+}
+
+export function prepareMichiganEvent(land, clearings) {
+  for (const lot of lots) prepareLot(land, clearings, lot);
+  prepareLot(land, clearings, pad);
+  land.terrain.computeVertexNormals();
+}
+
+function placement({ x, z, height, yaw }) {
+  const matrix = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, height, z);
+  matrix.elements[9] = -slope;
+  return matrix;
+}
+
+// The practice area follows the 2021 Formula SAE skidpad dimensions.
+function markings() {
+  const random = randomSequence(5521);
+  return canvasTex(mapWidth, mapHeight, (c, w, h) => {
+    c.fillStyle = '#908f89';
+    c.fillRect(0, 0, w, h);
+    function line(x, y, endX, endY) {
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(endX, endY);
+      c.stroke();
+    }
+    function circle(x, radius, start = 0, end = Math.PI * 2) {
+      c.beginPath();
+      c.arc(x, 0, radius, start, end);
+      c.stroke();
+    }
+    function concrete({ paint, width, depth }, color) {
+      const [cx, cy, scale] = paint;
+      c.save();
+      c.translate(cx, cy);
+      c.scale(scale, scale);
+      c.beginPath();
+      c.rect(-width / 2 - .5, -depth / 2 - .5, width + 1, depth + 1);
+      c.clip();
+      c.fillStyle = color;
+      c.fillRect(-width / 2 - .5, -depth / 2 - .5, width + 1, depth + 1);
+      for (let x = -width / 2 - 1; x < width / 2; x += 5) {
+        for (let y = -depth / 2 - 2; y < depth / 2; y += 5) {
+          c.fillStyle = random() < .6 ? '#34302a0c' : '#f4f6e80e';
+          c.fillRect(x, y, 5, 5);
+          c.lineWidth = .042;
+          c.strokeStyle = '#393933aa';
+          c.strokeRect(x, y, 5, 5);
+        }
+      }
+      for (let i = 0; i < 2 * width; i++) {
+        const x = (random() - .5) * width, y = (random() - .5) * depth;
+        c.strokeStyle = i % 4 ? '#312a220d' : '#fffffb10';
+        c.lineWidth = .06 + .13 * random();
+        line(x, y, x + .2 * random(), y + 2 * random());
+      }
+    }
+    // Keep a contact shadow when a trailer is beyond the live shadow map.
+    function shade(x, z, width, depth, color) {
+      c.save();
+      c.translate(x, z);
+      c.scale(width, depth);
+      const gradient = c.createRadialGradient(0, 0, .24, 0, 0, 1);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, '#1b182000');
+      c.fillStyle = gradient;
+      c.fillRect(-1, -1, 2, 2);
+      c.restore();
+    }
+    let team = 0;
+    for (const lot of lots) {
+      concrete(lot, '#999892');
+      const half = lot.width / 2;
+      c.strokeStyle = '#f0eedc';
+      c.lineWidth = .15;
+      for (let x = -60; x <= 60; x += 8) line(x, -13, x, 6.5);
+      line(-half, -13, half, -13);
+      c.strokeStyle = '#eac477';
+      line(-half, 7.2, half, 7.2);
+      line(-half, 13.6, half, 13.6);
+      for (let x = -half + 2; x < half; x += 4) line(x, 10.3, x + 1.7, 10.3);
+      for (const x of lot.stands) {
+        // Rubber tracks turn from the traffic lane into the trailer spaces.
+        const y = 8.6 + 3.6 * random(), dir = random() < .5 ? 1 : -1;
+        const bend = x + (2 + 6 * random()) * dir, stop = -1 - 8 * random();
+        c.strokeStyle = '#29282730';
+        c.lineWidth = .17 + .12 * random();
+        for (const side of [-.86, .86]) {
+          c.beginPath();
+          c.moveTo(x + 24 * dir, y + side);
+          c.bezierCurveTo(bend, y + side, x + side * dir, y - 2, x + side * dir, stop);
+          c.stroke();
+        }
+        shade(x, .95 + team % 3, 4, 3.8, '#2928335c');
+        if (team % 2 === 0) shade(x, -7.35, 2.12, 5.2, '#17151ea1');
+        team++;
+      }
+      c.restore();
+    }
+    concrete(pad, '#868581');
+    shade(-22.8, -9, 4, 3.8, '#2928335c');
+    shade(22.8, 8.75, 4, 3.8, '#2928335c');
+    for (const sign of [-1, 1]) {
+      const center = sign * 9.125;
+      for (let i = 0; i < 36; i++) {
+        const start = Math.PI * 2 * random(), shift = (random() - .5) * 1.02;
+        const end = start + .65 + 4.8 * random();
+        c.strokeStyle = '#1c1a1a21';
+        c.lineWidth = .15 + .18 * random();
+        for (const radius of [8.52, 9.73]) circle(center, radius + shift, start, end);
+      }
+      c.strokeStyle = '#f8f3dfc8';
+      c.lineWidth = .11;
+      circle(center, 7.48);
+      const facing = sign > 0 ? 0 : Math.PI;
+      circle(center, 10.78, facing - Math.PI * .75, facing + Math.PI * .75);
+      for (const edge of [-1.6, 1.6]) line(edge, sign * 7.62, edge, sign * 15.3);
+    }
+    line(-1.53, 0, 1.53, 0);
+    c.restore();
+  });
+}
+
+function apron(surfaces) {
+  const material = new THREE.MeshStandardMaterial({ map: markings(), normalMap: surfaces.normal,
+    normalScale: new THREE.Vector2(.54, .54), roughness: .81 });
+  // Reuse the asphalt scan at its original scale below the paint and rubber.
+  material.onBeforeCompile = shader => {
+    shader.uniforms.aggregate = { value: surfaces.asphalt };
+    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>',
+      '#include <uv_vertex>\n vNormalMapUv = (normalMapTransform * vec3(position.xz, 1.)).xy;');
+    shader.fragmentShader = 'uniform sampler2D aggregate;\n' + shader.fragmentShader.replace('#include <map_fragment>',
+      '#include <map_fragment>\n diffuseColor.rgb *= .65 + 6.2 * texture2D(aggregate, vNormalMapUv).rgb;');
+  };
+  const positions = [], uv = [], indices = [], point = new THREE.Vector3();
+  function add(lot, matrix) {
+    const w = lot.width / 2, d = lot.depth / 2, k = positions.length / 3;
+    const [cx, cy, scale] = lot.paint;
+    for (const y of [0, -.14]) {
+      for (const [x, z] of [[-w, -d], [-w, d], [w, d], [w, -d]]) {
+        point.set(x, y, z).applyMatrix4(matrix);
+        positions.push(point.x, point.y, point.z);
+        uv.push((cx + scale * x) / mapWidth, 1 - (cy + scale * z) / mapHeight);
+      }
+    }
+    indices.push(k, k + 1, k + 2, k, k + 2, k + 3);
+    for (let i = 0; i < 4; i++) {
+      const a = k + i, b = k + (i + 1) % 4;
+      indices.push(a, a + 4, b, b, a + 4, b + 4);
+    }
+  }
+  function mesh() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const object = new THREE.Mesh(geometry, material);
+    object.name = 'Service aprons';
+    object.receiveShadow = true;
+    return object;
+  }
+  return { add, mesh };
+}
+
+// Pack static parts into one mesh. The equipment has no updates during a lap.
+function equipment() {
+  const vertices = [], normals = [], colors = [], indices = [];
+  const cube = new THREE.BoxGeometry(), part = new THREE.Object3D();
+  const world = new THREE.Matrix4(), normalMatrix = new THREE.Matrix3(), tint = new THREE.Color();
+  const point = new THREE.Vector3(), direction = new THREE.Vector3(), lengthAxis = new THREE.Vector3(0, 0, 1);
+  let base;
+  function add(geometry, color) {
+    part.updateMatrix();
+    world.multiplyMatrices(base, part.matrix);
+    normalMatrix.getNormalMatrix(world);
+    const start = vertices.length / 3;
+    const { position, normal } = geometry.attributes;
+    tint.setHex(color);
+    for (let i = 0; i < position.count; i++) {
+      point.fromBufferAttribute(position, i).applyMatrix4(world);
+      vertices.push(point.x, point.y, point.z);
+      point.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
+      normals.push(point.x, point.y, point.z);
+      colors.push(Math.round(tint.r * 255), Math.round(tint.g * 255), Math.round(tint.b * 255));
+    }
+    const index = geometry.index;
+    for (let i = 0; i < (index?.count ?? position.count); i++) indices.push(start + (index ? index.getX(i) : i));
+  }
+  function place(geometry, color, center, size) {
+    part.position.fromArray(center);
+    part.scale.fromArray(size);
+    part.quaternion.identity();
+    add(geometry, color);
+  }
+  function box(color, center, size) {
+    place(cube, color, center, size);
+  }
+  function beam(color, a, b, width) {
+    part.position.fromArray(a);
+    direction.fromArray(b).sub(part.position);
+    part.position.addScaledVector(direction, .5);
+    part.scale.set(width, width, direction.length());
+    part.quaternion.setFromUnitVectors(lengthAxis, direction.normalize());
+    add(cube, color);
+  }
+  function mesh() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute('color', new THREE.Uint8BufferAttribute(colors, 3, true));
+    geometry.setIndex(indices);
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .66, metalness: .09, side: THREE.DoubleSide });
+    const object = new THREE.Mesh(geometry, material);
+    object.name = 'Paddock equipment';
+    object.castShadow = object.receiveShadow = true;
+    return object;
+  }
+  return { place, box, beam, mesh, locate(matrix) { base = matrix; } };
+}
+
+const steel = 0x596067, alloy = 0xbac2c5, black = 0x242933, white = 0xe6e6e1;
+const teams = [0x20416c, 0xeab339, 0x942e31, 0x3a6676, 0x353747];
+
+function trailerParts() {
+  const outline = new THREE.Shape();
+  outline.moveTo(-1.18, .42).lineTo(-1.18, 2.68).quadraticCurveTo(-1.18, 2.91, -.95, 2.91);
+  outline.lineTo(.95, 2.91).quadraticCurveTo(1.18, 2.91, 1.18, 2.68).lineTo(1.18, .42).closePath();
+  const shell = new THREE.ExtrudeGeometry(outline, { depth: 1, bevelEnabled: false, curveSegments: 6 });
+  const profile = [[.17, -.10], [.29, -.104], [.33, -.076], [.335, .076], [.29, .104], [.17, .10]];
+  const tire = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 20).rotateZ(Math.PI / 2);
+  const hub = new THREE.CylinderGeometry(.18, .18, .203, 20).rotateZ(Math.PI / 2);
+  return { shell, tire, hub };
+}
+
+function trailer({ box, beam, place }, parts, x, color, index) {
+  const length = 5.8 + (index % 3) * .65, z = -7.35;
+  const door = z + length / 2, hitch = z - length / 2;
+  place(parts.shell, index % 4 ? white : 0x39404b, [x, 0, hitch], [1, 1, length]);
+  box(steel, [x, .37, z], [2.37, .14, length + .08]);
+  box(alloy, [x, 2.95, z + .5], [.74, .12, .81]);
+  box(black, [x, 1.57, door + .02], [2.19, 2.23, .05]);
+  for (const side of [-1, 1]) {
+    const edge = x + side * 1.19;
+    box(color, [edge, 2.26, z], [.032, .28, length]);
+    box(alloy, [edge, .55, z], [.034, .16, length]);
+    for (let j = 1; j < 5; j++) box(0x939ca0, [edge, 1.45, hitch + length * j / 5], [.009, 1.62, .016]);
+    for (const offset of [.14, .93]) {
+      const center = [x + 1.2 * side, .335, z + offset];
+      place(parts.tire, 0x202125, center, [1, 1, 1]);
+      place(parts.hub, alloy, center, [1, 1, 1]);
+    }
+    box(steel, [x + 1.25 * side, .73, z + .54], [.27, .065, 1.63]);
+    box(white, [x + side * .545, 1.57, door + .05], [1.065, 2.16, .035]);
+    box(steel, [x + side * .25, 1.57, door + .09], [.034, 2.17, .038]);
+    for (const y of [.74, 1.52, 2.37]) box(alloy, [x + side, y, door + .083], [.29, .06, .02]);
+    box(0xca3927, [x + 1.13 * side, .68, door + .04], [.09, .23, .035]);
+    beam(steel, [x + .98 * side, .36, hitch], [x, .36, hitch - 1.16], .084);
+  }
+  box(steel, [x, .19, hitch - 1], [.075, .38, .075]);
+}
+
+function canopy({ box, beam, place }, roof, x, z, color, index) {
+  const scale = [.77, .94, .86][index % 3], half = 3.11 * scale, r = half - .12;
+  const eave = 2.62 + .08 * (index % 4);
+  place(roof, color, [x, eave, z], [scale, scale, scale]);
+  box(color, [x, eave + 1.65 * scale, z], [.14, .13, .14]);
+  for (const side of [-1, 1]) {
+    box(alloy, [x + side * r, eave - .09, z], [.044, .044, r * 2]);
+    box(alloy, [x, eave - .09, z + side * r], [r * 2, .044, .044]);
+    for (const end of [-1, 1]) {
+      const u = x + side * r, v = z + end * r;
+      box(alloy, [u, eave / 2, v], [.056, eave - .08, .056]);
+      box(black, [u, .071, v], [.23, .142, .23]);
+      box(steel, [u, .161, v], [.176, .038, .176]);
+      box(steel, [u, eave - .65, v], [.09, .104, .09]);
+      beam(alloy, [u, eave - .65, v], [u - side * .71, eave - .09, v], .038);
+      beam(alloy, [u, eave - .65, v], [u, eave - .09, v - end * .71], .038);
+      beam(alloy, [u, eave - .08, v], [x, eave + 1.65 * scale - .10, z], .043);
+    }
+    box(steel, [x + .94 * side, .42, z + .81], [.075, .84, .52]);
+  }
+  box(0xa1a09a, [x, .845, z + .81], [2.39, .072, .64]);
+  if (index % 2) {
+    // The cloth covers the lower half of the seated crew.
+    box(index % 3 ? color : steel, [x, .43, z + .73], [2.34, .82, .75]);
+    box(white, [x, .66, z + 1.11], [2.34, .058, .022]);
+    for (const dx of [-.46, .46]) {
+      box(black, [x + dx, .393, z], [.46, .05, .41]);
+      box(black, [x + dx, .64, z - .207], [.46, .46, .05]);
+      for (const edge of [-.175, .175]) {
+        beam(steel, [x + dx + edge, 0, z - .19], [x + dx + edge, .39, z + .17], .029);
+        beam(steel, [x + dx + edge, 0, z + .19], [x + dx + edge, .39, z - .17], .029);
+      }
+    }
+  } else {
+    const cart = x + (index % 4 ? -1.41 : 1.41);
+    box(black, [cart, .53, z - .63], [.85, 1.06, .7]);
+    box(alloy, [cart, 1.09, z - .63], [.89, .06, .72]);
+    for (let row = 0; row < 5; row++) box(steel, [cart, .27 + row * .16, z - .27], [.77, .028, .04]);
+  }
+  if (index % 3) box(index % 2 ? white : color, [x, (eave - .08) / 2, z - r - .05], [r * 2, eave - .12, .014]);
+}
+
+function practiceCones(scene, matrix) {
+  const course = scene.getObjectByName('Course cones');
+  if (!course) return;
+  const cones = new THREE.InstancedMesh(course.geometry, course.material, 66);
+  const part = new THREE.Matrix4(), random = randomSequence(647);
+  let index = 0;
+  function mark(x, z) {
+    part.makeRotationY(random() * Math.PI * 2).setPosition(x, .011, z).premultiply(matrix);
+    cones.setMatrixAt(index++, part);
+  }
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 16; i++) {
+      const a = i * Math.PI / 8;
+      mark(side * (9.125 + 7.625 * Math.cos(a)), 7.625 * Math.sin(a));
+    }
+    for (let i = -6; i <= 6; i++) {
+      const a = i * Math.PI / 8;
+      mark(side * (9.125 + 10.625 * Math.cos(a)), 10.625 * Math.sin(a));
+    }
+    for (const z of [-14.6, -11.2, 11.2, 14.6]) mark(side * 1.5, z);
+  }
+  cones.name = 'Practice cones';
+  cones.castShadow = cones.receiveShadow = true;
+  scene.add(cones);
+}
+
+export function buildMichiganEvent({ scene, surfaces }, venue) {
+  const paving = apron(surfaces), kit = equipment(), parts = trailerParts(), roof = venue.roof;
+  let team = 0;
+  for (const lot of lots) {
+    const base = placement(lot);
+    paving.add(lot, base);
+    kit.locate(base);
+    for (const x of lot.stands) {
+      const color = teams[team % teams.length];
+      const z = .95 + team % 3;
+      canopy(kit, roof, x, z, team % 3 === 1 ? white : color, team);
+      if (team % 2) {
+        venue.spectators.table(base, x - .46, z);
+        venue.spectators.table(base, x + .46, z);
+      }
+      if (team % 2 === 0) trailer(kit, parts, x, color, team);
+      team++;
+    }
+  }
+  const base = placement(pad);
+  paving.add(pad, base);
+  kit.locate(base);
+  canopy(kit, roof, -22.8, -9, white, team);
+  venue.spectators.table(base, -23.26, -9);
+  venue.spectators.table(base, -22.34, -9);
+  canopy(kit, roof, 22.8, 8.75, teams[0], team + 1);
+  practiceCones(scene, base);
+  scene.add(paving.mesh(), kit.mesh());
+}

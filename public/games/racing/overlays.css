@@ -1,0 +1,318 @@
+.ov.race-overlay {
+  --rule: rgb(200 221 255 / 20%);
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2vh 4vw;
+  background: rgb(4 10 20 / 62%);
+  color: var(--cream);
+  font: 500 clamp(12px, min(1.5vw, 2.65vh), 25px)/1.2 Barlow, sans-serif;
+  color-scheme: dark;
+}
+
+.race-overlay .race-panel {
+  width: min(30em, 100%);
+  min-width: 0;
+  margin: auto;
+  padding: 1.5em 1.7em;
+  background: linear-gradient(120deg, #132234f7, #07111cf7);
+  border-top: .18em solid var(--gold);
+  box-shadow: 0 1em 3em #02060d66;
+}
+
+.race-overlay .race-label,
+#pause h3 {
+  display: flex;
+  align-items: center;
+  gap: .8em;
+  color: var(--gold);
+  font-weight: 700;
+  font-size: max(10px, .78em);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+
+.race-overlay .race-label::before {
+  content: "";
+  width: 1.6em;
+  height: .86em;
+  transform: skewX(-22deg);
+  background: repeating-linear-gradient(90deg, currentColor 0 24%, transparent 24% 38%);
+}
+
+.race-overlay .race-context {
+  margin-left: auto;
+  letter-spacing: .1em;
+  color: var(--cream);
+}
+
+.race-overlay h2 {
+  margin: .08em 0 0;
+  font: italic 900 3em/.98 "Barlow Condensed", sans-serif;
+  text-transform: uppercase;
+}
+
+.race-overlay .menu {
+  display: flex;
+  gap: .46em;
+  margin-top: 1.15em;
+}
+
+.race-overlay .btn {
+  display: inline-flex;
+  gap: .55em;
+  align-items: center;
+  justify-content: center;
+  padding: .55em .8em;
+  border: 1px solid var(--rule);
+  background: #1e3044d9;
+  color: var(--cream);
+  font: 700 1em/1.1 Barlow, sans-serif;
+}
+
+.race-overlay .menu .btn {
+  flex: 1 1 auto;
+  min-height: 2.4em;
+  font: 700 1.16em/1 "Barlow Condensed", sans-serif;
+  letter-spacing: .045em;
+  text-transform: uppercase;
+}
+
+.race-overlay .btn kbd {
+  padding: .22em .34em;
+  min-width: 1.7em;
+  background: transparent;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: .2em;
+  font: 700 max(10px, .62em)/1 Barlow, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+
+.race-overlay .btn.go { background: var(--gold); color: var(--navy); border-color: transparent; }
+.race-overlay .btn:hover { background: #334b64; }
+.race-overlay .btn.go:hover { background: #ffd66e; }
+.race-overlay :is(.btn.pf, .btn:focus-visible, input:focus-visible) {
+  outline: 2px solid white;
+  outline-offset: 1px;
+}
+
+/* Keep the stationary car in view beside the pause menu. */
+#pause {
+  padding-inline: 4.5vw;
+  background: linear-gradient(90deg, #050d18fa 0%, #06111ff2 24%, #06111fbb 38%, #040e1a24 63%);
+}
+
+#pause .race-panel {
+  width: min(21.5em, max(230px, 36vw));
+  margin-inline: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+#pause h2 { font-size: 4.2em; }
+#pause .menu { flex-direction: column; }
+#pause .menu .btn { justify-content: flex-start; }
+#pause .menu kbd { margin-left: auto; }
+#pause .menu svg {
+  width: 1em;
+  height: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+#pause h3 { margin: 1.7em 0 .7em; color: var(--muted); }
+#pause h3::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+#pause .opts {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: .4em;
+}
+
+#pause .opts .btn {
+  justify-content: space-between;
+  gap: .35em;
+  min-height: 2.7em;
+  padding: .5em .65em;
+  font-size: .95em;
+  font-weight: 500;
+}
+
+#pause .opts b { color: var(--gold); font-weight: 700; }
+#pause [aria-pressed="false"] b { color: var(--muted); }
+#oLine:has(+ #oPad.hidden) { grid-column: 1 / -1; }
+#oPad::after { content: "›"; font-size: 1.4em; line-height: .8; }
+
+/* Results */
+#results .race-panel { width: min(35em, 100%); }
+#results .menu { flex-wrap: nowrap; }
+#results .menu .btn { padding-inline: .4em; }
+#saveNote { margin-top: .9em; color: #fbd591; }
+#resBig {
+  margin-block: .21em .08em;
+  font: 700 3.8em/1 "Barlow Condensed", sans-serif;
+  color: var(--gold);
+}
+
+#resBig .tag {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 1.1em;
+  padding: .32em .7em;
+  background: var(--gold);
+  font: 700 max(10px, .23em)/1.2 Barlow, sans-serif;
+  color: var(--navy);
+  text-transform: uppercase;
+  letter-spacing: .07em;
+}
+
+#resSub { font-size: .94em; color: var(--muted); }
+#resSub b { color: var(--cream); }
+#resTable {
+  width: 100%;
+  margin-top: 1.2em;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#resTable tr { border-block: 1px solid var(--rule); }
+#resTable td { padding: .46em .65em; }
+#resTable td:first-child { text-align: left; }
+#resTable td:last-child { font-weight: 700; font-size: 1.16em; }
+#resTable tr.fast { background: #ffbf2614; color: var(--gold); box-shadow: inset .18em 0 var(--gold); }
+#resTable td.x { text-decoration: line-through; color: #ff9889; }
+
+/* Wheel setup */
+#setup { font-size: clamp(12px, min(1.33vw, 2.42vh), 21px); }
+#setup .race-panel { width: min(40em, 100%); }
+#setup h2, #msg h2 { font-size: 2.4em; margin: 0; }
+#setup p, #msg p { margin: .75em 0 0; }
+#setup .meter, #setup .chk i {
+  position: relative;
+  display: block;
+  height: .62em;
+  background: #344358;
+}
+
+#suMeterBox { margin-top: 1em; }
+#suMeter, #setup .chk b {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: var(--gold);
+}
+
+#setup .ctr::after {
+  content: "";
+  position: absolute;
+  inset: -.22em 50% -.22em auto;
+  width: 2px;
+  background: white;
+}
+
+#suCheck { display: grid; gap: .55em; margin-top: 1em; }
+#setup .chk {
+  display: grid;
+  grid-template-columns: 5.8em minmax(0, 1fr);
+  align-items: center;
+  gap: .65em;
+}
+
+#setup .wheel-fields { display: flex; align-items: center; flex-wrap: wrap; gap: .4em; }
+#setup .wheel-fields .btn { padding: .55em .7em; font-size: .95em; }
+#setup small { display: block; flex-basis: 100%; font-size: .9em; color: var(--muted); overflow-wrap: anywhere; }
+#setup small:empty { display: none; }
+#setup .sucode { margin-top: .85em; padding-top: .85em; border-top: 1px solid var(--rule); }
+#setup input { accent-color: var(--gold); font: inherit; margin: 0; vertical-align: middle; }
+#suRot, #suCode {
+  width: 5.7em;
+  min-width: 0;
+  padding: .46em .65em;
+  color: var(--cream);
+  background: #060f1d;
+  border: 1px solid #5a6c82;
+  user-select: text;
+}
+
+#suCode { flex: 1 1 9em; }
+#suCode::placeholder { color: var(--muted); }
+#ffbGain { width: 6em; }
+#setup .menu { flex-wrap: wrap; }
+#msg { background: #071321; border: 0; max-width: none; max-height: none; }
+#msg:not([open]) { display: none; }
+
+/* The basement arcade can have less space than a full screen. */
+@media (max-height: 440px) {
+  .race-overlay .race-panel { padding: .95em 1.15em; }
+  .race-overlay .menu { margin-top: .8em; }
+  #pause h2 { font-size: 3.5em; }
+  #pause h3 { margin-top: 1.2em; }
+  #setup h2 { font-size: 2em; }
+  #suCheck { gap: .34em; margin-top: .45em; }
+  #setup .sucode { margin-top: .56em; padding-top: .56em; }
+}
+
+@media (max-width: 580px) {
+  .ov.race-overlay { font-size: 11px; }
+  #pause { background: #06111fe0; }
+  #pause .race-panel { width: min(24em, 100%); margin-inline: auto; }
+  #setup { padding-top: 42px; scroll-padding-top: 42px; }
+  #results kbd { display: none; }
+  #results .menu .btn { font-size: 1.07em; }
+}
+
+@media (max-width: 450px), (max-height: 320px) {
+  .ov.race-overlay { padding-top: 42px; scroll-padding-top: 42px; }
+  .race-overlay .race-panel { padding: .85em; }
+  .race-overlay .menu { flex-wrap: wrap; margin-top: .65em; }
+  #pause h2, #resBig { font-size: 3em; }
+  #pause .menu .btn { min-height: 2.1em; padding: .36em .6em; }
+  #pause .opts .btn { min-height: 2.3em; }
+  #results h2 { font-size: 2.45em; }
+  #resTable { margin-top: .72em; }
+  #resTable td { padding: .3em .5em; }
+}
+
+@media (max-width: 360px) {
+  #setup .chk:has(input) { grid-template-columns: 1fr; gap: .35em; }
+}
+
+@media (max-height: 360px) {
+  #pause .menu svg, #pause .menu kbd { display: none; }
+  #pause .menu { flex-direction: row; flex-wrap: nowrap; margin-top: .6em; }
+  #pause .menu .btn { justify-content: center; padding: .4em .2em; font-size: 1.1em; }
+  #pause h3 { margin: .8em 0 .44em; }
+}
+
+@media (max-height: 265px) {
+  #pause { padding: 4px 8px; }
+  #pause .race-label, #pause kbd, #results kbd { display: none; }
+  #pause h2 { font-size: 2.15em; }
+  #pause .menu .btn { min-height: 24px; font-size: 1em; }
+  #pause h3 { margin: .45em 0 .25em; }
+  #pause .opts { gap: 3px; }
+  #pause .opts .btn { min-height: 24px; padding-block: .32em; }
+  #results { padding: 4px 6px; }
+  #results .race-label { display: none; }
+  #results .race-panel { padding: .55em .72em; }
+  #results h2 { font-size: 1.6em; margin-right: 2.8em; }
+  #resBig { font-size: 2.1em; margin-top: .12em; }
+  #resTable { margin-top: .4em; }
+  #resTable td { padding: .16em .42em; }
+  #results .btn { min-height: 1.95em; padding-block: .3em; }
+}
+
+@media (orientation: portrait) and (min-height: 480px) {
+  .touch .ov.race-overlay { font-size: clamp(14px, min(4.1vw, 2.7vh), 21px); }
+  .touch #pause { background: #06111fe0; }
+  .touch #pause .race-panel { width: min(24em, 100%); margin-inline: auto; }
+  .touch #pause .btn { min-height: 2.85em; }
+}

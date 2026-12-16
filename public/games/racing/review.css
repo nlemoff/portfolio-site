@@ -1,0 +1,180 @@
+#replayBar { display: none; }
+.replay:not(.clean-view) #replayBar {
+  position: fixed;
+  bottom: 3.6vh;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(45vw, 37em);
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  padding: .15em .5em;
+  background: #07111fe8;
+  border: 1px solid #d6e7ff52;
+  border-radius: 4px;
+  font: 700 clamp(12px, min(1.2vw, 2.2vh), 25px)/1 Barlow, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#replayBar button {
+  min-width: max(2.1em, 30px);
+  height: max(2.1em, 30px);
+  display: grid;
+  place-items: center;
+}
+#replayBar button:hover { color: var(--gold); }
+#playReplay.paused .pause, #playReplay:not(.paused) .play { display: none; }
+#replayRate { color: var(--gold); width: 3.2em; }
+#replayView {
+  display: grid;
+  align-items: center;
+  position: relative;
+  color: var(--cream);
+}
+#replayView svg { display: none; fill: none; stroke: currentColor; stroke-width: 1.9; }
+#replayCamera {
+  background: transparent;
+  color: inherit;
+  color-scheme: dark;
+  font: inherit;
+  border: 0;
+  width: 6.4em;
+  height: max(2.1em, 30px);
+  cursor: pointer;
+}
+#replayCamera option { background: #07111f; }
+#replayView:hover, #replayView:has(option:first-child:checked) { color: var(--gold); }
+#replayTime {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 2.1em;
+  margin: 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+@media (max-width: 780px) {
+  #replayLength { display: none; }
+  .replay:not(.clean-view) #replayBar { width: min(calc(100% - 290px), 55vw); }
+}
+@media (max-width: 630px), (min-width: 781px) and (max-width: 920px) {
+  #replayView svg { display: block; width: 1.5em; }
+  #replayCamera { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  #replayView { flex: none; width: max(2.1em, 30px); height: max(2.1em, 30px); justify-items: center; }
+  #replayView:focus-within { outline: 2px solid var(--gold); }
+}
+@media (max-width: 510px) {
+  .replay:not(.clean-view) #replayBar { bottom: 8px; width: calc(100% - 20px); }
+  .replay #map, .replay #dash { bottom: 55px; }
+}
+@media (max-width: 390px) {
+  #exitReplay { font-size: 0; width: var(--tool); }
+  #exitReplay::after { content: "×"; font-size: 22px; }
+}
+
+/* Use the same distance scale for the two speed traces and both pedals. */
+#review {
+  --rule: #c7d9f332;
+  --reference: #d2e3fa;
+  --gas: #5ae6bc;
+  --brake: #ff716b;
+  width: min(94vw, 52em);
+  max-width: none;
+  max-height: 95vh;
+  padding: 1.28em 1.5em;
+  border: none;
+  border-top: .2em solid var(--gold);
+  background: linear-gradient(125deg, #14253b, #08111c 80%);
+  color: var(--cream);
+  color-scheme: dark;
+  font: 500 clamp(12px, min(1.7vw, 2.8vh), 26px)/1.15 Barlow, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: contain;
+}
+#review::backdrop { background: #010610dd; }
+#review .menu { flex-wrap: nowrap; }
+#review #saveLap { flex: 0 0 auto; padding-inline: .8em; }
+#saveLap svg { width: 1.15em; height: 1.15em; stroke: currentColor; stroke-width: 2; fill: none; }
+#lapChoices, #reviewSectors {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: .5em;
+  margin-top: .8em;
+}
+#lapChoices button, #reviewSectors button {
+  position: relative;
+  flex-wrap: wrap;
+  border-radius: 0;
+}
+#lapChoices b { font-size: 1.15em; }
+#lapChoices [aria-pressed="true"] {
+  border-color: var(--gold);
+  background: #ffbf2618;
+  color: var(--gold);
+}
+#review .ahead { color: var(--gas); }
+#review .behind, #lapChoices span { color: #ff948d; }
+#reviewSectors button { background: #ffffff05; }
+#reviewSectors button.active { border-bottom-color: var(--gold); }
+.review-head { display: flex; align-items: center; gap: 1.5em; margin: .4em 0; }
+#reviewMap { width: 24%; }
+.review-detail { flex: 1; }
+.review-time { display: flex; align-items: baseline; gap: 1em; }
+#pointTime { font: 700 2.35em/1 'Barlow Condensed', sans-serif; }
+#pointGap { font-size: 1.42em; font-weight: 700; }
+#pointDistance { margin-left: auto; font-weight: 700; }
+.review-legend { display: grid; grid-template-columns: 1fr 1fr; gap: .35em 1.5em; margin-top: .6em; }
+.review-legend span { display: flex; gap: .4em; align-items: center; }
+.review-legend span::before { content: ''; width: 1em; border-top: .17em solid var(--trace); }
+.review-legend span.ref-trace::before { border-top-style: dashed; }
+.speed-trace { --trace: var(--gold); }
+.ref-trace { --trace: var(--reference); }
+.gas-trace { --trace: var(--gas); }
+.brake-trace { --trace: var(--brake); }
+#lapPlot {
+  position: relative;
+  height: clamp(76px, 24vh, 11em);
+  background: repeating-linear-gradient(to right, transparent 0 calc(10% - 1px), #dff0ff19 calc(10% - 1px) 10%), #040d19;
+  border: 1px solid var(--rule);
+}
+#lapPlot svg, #reviewDistance { position: absolute; inset: 0; width: 100%; height: 100%; }
+#lapPlot path { stroke-width: 2; fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+#lapPlot .rules { stroke: var(--rule); stroke-width: 1; }
+#refLine { stroke: var(--reference); stroke-dasharray: 5 4; }
+#speedLine { stroke: var(--gold); }
+#gasLine { stroke: var(--gas); }
+#brakeLine { stroke: var(--brake); }
+#reviewDistance { cursor: crosshair; margin: 0; opacity: 0; }
+#lapPlot:has(:focus-visible) { outline: 2px solid white; outline-offset: 2px; }
+#plotCursor { position: absolute; inset-block: 0; border-left: 2px solid white; filter: drop-shadow(0 0 2px #010610); }
+#plotCursor::before {
+  content: '';
+  position: absolute;
+  border: .38em solid transparent;
+  border-top-color: white;
+  top: 0;
+  transform: translateX(calc(-50% - 1px));
+}
+@media (max-height: 460px), (max-width: 600px) {
+  #review { padding: .6em .85em; }
+  #lapChoices, #reviewSectors, #review .menu { margin-top: .48em; gap: .3em; }
+  #review .btn { gap: .32em; padding: .4em .55em; font-size: 1em; }
+  #reviewMap { width: 18%; }
+  #review .menu .btn { min-height: 2em; }
+}
+@media (max-width: 500px) {
+  #review #saveLap { padding-inline: .42em; }
+  #reviewMap { display: none; }
+  .review-head { margin: 1em 0; }
+  #lapChoices b, #reviewSectors span { width: 100%; }
+  .review-legend { gap: .45em .25em; }
+  #review .btn { padding-inline: .14em; }
+  #review kbd { display: none; }
+}
+@media (max-height: 330px) {
+  #review .race-label, #reviewMap { display: none; }
+  #lapChoices { margin-top: 0; }
+  #pointTime { font-size: 1.45em; }
+  #pointGap { font-size: 1.1em; }
+  #lapPlot { height: 23vh; }
+  .review-head { margin: .45em 0; }
+  .review-legend { margin-top: .28em; }
+}
