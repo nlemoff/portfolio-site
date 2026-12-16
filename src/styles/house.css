@@ -167,6 +167,7 @@ html.gold .night-only{display:block}
 @keyframes flickr{0%{opacity:.85}12%{opacity:0}22%{opacity:.7}30%{opacity:0}48%{opacity:.9}60%{opacity:0}100%{opacity:0}}
 .diver{position:absolute;z-index:40;pointer-events:none}
 .snow{position:fixed;inset:0;z-index:30;pointer-events:none;overflow:hidden}
+.race-screen :is(.anim,.scan,.hum,.snow i){animation-play-state:paused}
 .snow i{position:absolute;top:-8px;width:var(--px);height:var(--px);background:#fffaf0;animation:fall linear infinite}
 @keyframes fall{to{transform:translateY(110vh)}}
 

@@ -157,9 +157,9 @@ function tick(ts){
       else if (cg.state === 'walk' && !lapQ.length){ cgSet('sit'); }
     }
   }
-  requestAnimationFrame(tick);
+  houseFrame = requestAnimationFrame(tick);
 }
-requestAnimationFrame(tick);
+var houseFrame = requestAnimationFrame(tick);
 corgi.parentNode.addEventListener('click', function(e){ if (e.target !== corgi) return; if (cg.x === null) cg.x = cgL().home; if (cg.state === 'sleep') cgSet('sit'); cg.lastNear = performance.now(); target = cg.x + (cg.x > cgL().home + 20 ? -40 : 40); });
 
 /* ---------------- drum kit: keyboard-playable only while the kit is focused or hovered */
@@ -234,6 +234,17 @@ if (root.classList.contains('winter') && !RM){
 
 /* ---------------- games: tabs, full screen, scores */
 var frame = $('#gframe'), want = frame.dataset.src, loaded = false;
+// The iframe has its own animation clock. Stop the house while the race covers it.
+function onFullscreenChange(){
+  var full = document.fullscreenElement || document.webkitFullscreenElement;
+  var racing = full === frame && want === '/games/racing/index.html';
+  if (root.classList.contains('race-screen') === racing) return;
+  root.classList.toggle('race-screen', racing);
+  if (racing) cancelAnimationFrame(houseFrame);
+  else houseFrame = requestAnimationFrame(tick);
+}
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 // ?v=<deploy time>: the games are cached for up to 10 min, and a refresh of the page doesn't refetch an iframe, so
 // without it a new deploy can take a while to show up inside the house
 function load(){ if (!loaded){ loaded = true; frame.src = want + '?v=' + (document.documentElement.dataset.build || ''); } }
@@ -246,16 +257,31 @@ $('#gfs').addEventListener('click', function(){ load();
   var go = frame.requestFullscreen || frame.webkitRequestFullscreen;
   if (go) go.call(frame); else window.open(want, '_blank', 'noopener');
 });
-function fmtLap(s){ if (s == null) return '-:--.---'; var m = Math.floor(s/60); return m + ':' + (s - m*60).toFixed(3).padStart(6, '0'); }
-var base0 = null;
+function fmtLap(s){
+  if (!Number.isFinite(s)) return '-:--.---';
+  var ms = Math.round(s * 1000);
+  return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0');
+}
+var previousScores;
 function readScores(){
-  var r = ls('nl-racing-ampere-v1'), a = ls('range06.best'), s = ls('ringfall.best');
+  var prefs = ls('nl-racing-ampere-v1-prefs') || {};
+  var track = prefs.track && prefs.track !== 'ridge' ? prefs.track + ':' : '';
+  var prefix = prefs.handling === 'simulation' ? 'nl-racing-feb-v2:' : 'nl-racing-feb-v1:';
+  if (prefs.handling === 'damp') prefix = 'nl-racing-feb-v2:damp:';
+  var raceKey = prefix + track + (prefs.car || 'sn3');
+  var r = ls(raceKey), a = ls('range06.best'), s = ls('ringfall.best');
   var lap = r && r.bestLap, aim = a ? Math.max.apply(null, [0].concat(Object.keys(a).map(function(k){ return +a[k] || 0; }))) : 0, ring = s && s.time;
   $('#sc-racing').textContent = fmtLap(lap);
   $('#sc-aim').textContent = aim ? String(Math.round(aim)) : '----';
   $('#sc-shooter').textContent = ring ? (String(Math.floor(ring/60)).padStart(2,'0') + ':' + (ring%60).toFixed(2).padStart(5,'0')) : '--:--';
-  var sig = JSON.stringify([lap, aim, ring, r && r.laps]);
-  if (base0 === null) base0 = sig; else if (sig !== base0) showOrb(7);
+  var laps = (r && r.laps) || 0;
+  if (previousScores) {
+    var finishedLap = raceKey === previousScores.raceKey && laps > previousScores.laps;
+    if (finishedLap || aim !== previousScores.aim || ring !== previousScores.ring) showOrb(7);
+  }
+  previousScores = { raceKey, laps, aim, ring };
 }
-readScores(); setInterval(readScores, 2500);
+readScores();
+// Each game writes its scores from the iframe. Read the ghost data only when storage changes.
+addEventListener('storage', readScores);
 })();
