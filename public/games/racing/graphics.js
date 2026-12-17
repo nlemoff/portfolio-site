@@ -522,6 +522,47 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
   return { update, release, sun, lightSpray };
 }
 
+// A box or rod can share its texture coordinates only with parts that have the same finish.
+export function fixedParts(material, mapFinish) {
+  const parts = new THREE.Group();
+  const up = new THREE.Vector3(0, 1, 0);
+  const boxes = new Map(), rods = new Map();
+  function mount(geometry, center) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(...center);
+    parts.add(mesh);
+    return mesh;
+  }
+  function part(name, geometry, center, front) {
+    mapFinish(name, geometry, front);
+    return mount(geometry, center);
+  }
+  function box(name, size, center, front) {
+    const key = `${name}:${size}:${front}`;
+    let geometry = boxes.get(key);
+    if (!geometry) {
+      geometry = new THREE.BoxGeometry(...size);
+      mapFinish(name, geometry, front);
+      boxes.set(key, geometry);
+    }
+    return mount(geometry, center);
+  }
+  function rod(name, radius, start, end, segments = 12) {
+    const a = new THREE.Vector3(...start), b = new THREE.Vector3(...end);
+    const length = a.distanceTo(b);
+    const key = `${name}:${radius}:${length}:${segments}`;
+    let geometry = rods.get(key);
+    if (!geometry) {
+      geometry = new THREE.CylinderGeometry(radius, radius, length, segments);
+      mapFinish(name, geometry);
+      rods.set(key, geometry);
+    }
+    const mesh = mount(geometry, a.clone().lerp(b, .5).toArray());
+    mesh.quaternion.setFromUnitVectors(up, b.sub(a).normalize());
+  }
+  return { parts, mount, part, box, rod };
+}
+
 // Merge fixed parts in local space. Keep the wheel hubs, steering, and other moving groups separate.
 export function batchParts(group) {
   const materials = new Map();

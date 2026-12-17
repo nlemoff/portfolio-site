@@ -103,8 +103,8 @@ function cropPanel(mesh, start, end, bottom = 0, top = 1) {
 }
 
 // Give the long walls and the end walls the same panel spacing.
-function tileFaces(mesh, tileWidth, tileHeight) {
-  mesh.geometry = mesh.geometry.clone();
+function tileFaces(mesh, tileWidth, tileHeight, segments = []) {
+  mesh.geometry = new THREE.BoxGeometry(1, 1, 1, ...segments);
   const { normal, uv } = mesh.geometry.attributes;
   const { x, y, z } = mesh.scale;
   for (let i = 0; i < uv.count; i++) {
@@ -742,10 +742,18 @@ function pitLane(circuit, materials) {
   const parts = construction(group, aluminum);
   const { box, beam, panel } = parts;
   const wall = precastConcrete();
+  // The bays share their panels and floors until the final batch receives its vertex colors.
+  const panels = new Map();
+  const bayFloor = new THREE.PlaneGeometry(7.64, 7.37, 24, 22);
   const cladding = (w, h, d, x, y, z) => {
     const mesh = box(wall, w, h, d, x, y, z);
-    if (y < 4.2) mesh.geometry = new THREE.BoxGeometry(1, 1, 1, Math.ceil(w / .65), 8, Math.ceil(d / .6));
-    tileFaces(mesh, 4, 2);
+    const key = `${w},${h},${d},${y < 4.2}`;
+    if (panels.has(key)) mesh.geometry = panels.get(key);
+    else {
+      const segments = y < 4.2 ? [Math.ceil(w / .65), 8, Math.ceil(d / .6)] : [];
+      tileFaces(mesh, 4, 2, segments);
+      panels.set(key, mesh.geometry);
+    }
   };
   const random = randomSequence(circuit.track.N + 3);
   const windows = createWindows(circuit, box, random);
@@ -848,7 +856,7 @@ function pitLane(circuit, materials) {
       box(black, .83, .54, .052, exit, 1.74, -7.277);
       box(aluminum, .93, .047, .081, exit, 1.08, -7.24);
       box(stripe, 7.62, .115, .033, x, 2.65, -7.41);
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(7.64, 7.37, 24, 22), interior);
+      const floor = new THREE.Mesh(bayFloor, interior);
       floor.position.set(x, .071, -3.74);
       floor.rotation.x = -Math.PI / 2;
       floor.receiveShadow = true;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from '../../public/games/vendor/three.module.min.js';
 import { terrainGrid, updateIndexedNormals } from '../../public/games/racing/geometry.js';
-import { batchParts } from '../../public/games/racing/graphics.js';
+import { batchParts, fixedParts } from '../../public/games/racing/graphics.js';
 
 test('The terrain uses the same cell diagonal and winding on both sides of the 16-bit limit', () => {
   for (const [columns, rows] of [[1, 1], [4, 7], [255, 255]]) {
@@ -83,4 +83,36 @@ test('A batch can address vertices beyond the 16-bit index limit', () => {
   const { index } = group.children[0].geometry;
   assert.ok(index.array instanceof Uint32Array);
   assert.equal(index.getX(index.count - 2), 65535);
+});
+
+test('A repeated panel shares its geometry only when the dimensions and finishes match', () => {
+  const { box } = fixedParts(new THREE.MeshBasicMaterial(), (name, geometry) => {
+    const { uv } = geometry.attributes;
+    uv.setX(0, uv.getX(0) + .25);
+  });
+  const first = box('frame', [2, 1, .1], [0, 0, 0], 'sign');
+  const next = box('frame', [2, 1, .1], [3, 0, 0], 'sign');
+  assert.equal(first.geometry, next.geometry);
+  assert.equal(next.geometry.attributes.uv.getX(0), .25);
+  assert.equal(next.position.x, 3);
+  assert.notEqual(first.geometry, box('frame', [3, 1, .1], [0, 0, 0], 'sign').geometry);
+  assert.notEqual(first.geometry, box('frame', [2, 1, .1], [0, 0, 0]).geometry);
+  assert.notEqual(first.geometry, box('steel', [2, 1, .1], [0, 0, 0], 'sign').geometry);
+});
+
+test('A rod can turn independently of a second rod with the same dimensions', () => {
+  const { parts, rod } = fixedParts(new THREE.MeshBasicMaterial(), () => {});
+  rod('steel', .1, [0, 0, 0], [0, 2, 0]);
+  rod('steel', .1, [0, 0, 0], [2, 0, 0]);
+  rod('steel', .1, [0, 0, 0], [0, 3, 0]);
+  rod('steel', .1, [0, 0, 0], [0, 2, 0], 8);
+  const [vertical, horizontal, longer, coarse] = parts.children;
+  assert.equal(vertical.geometry, horizontal.geometry);
+  assert.notEqual(vertical.geometry, longer.geometry);
+  assert.notEqual(vertical.geometry, coarse.geometry);
+  batchParts(parts);
+  assert.equal(parts.children.length, 1);
+  const { position } = parts.children[0].geometry.attributes;
+  assert.equal(position.getY(0), 2);
+  assert.equal(position.getX(vertical.geometry.attributes.position.count), 2);
 });

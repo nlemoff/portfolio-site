@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { batchParts, canvasTex, randomSequence } from './graphics.js';
+import { batchParts, canvasTex, fixedParts, randomSequence } from './graphics.js';
 
 // Each pair sets a centerline sample and the side of the road. Positive offsets go left.
 const locations = {
@@ -178,36 +178,23 @@ const sides = [-1, 1];
 const halfWidth = 1.26, halfDepth = .85;
 const pitch = -Math.atan(.1);
 
+function mapFinish(name, geometry, front) {
+  const { uv, normal, position } = geometry.attributes;
+  const cloth = flagColors.includes(name);
+  for (let i = 0; i < uv.count; i++) {
+    const [x, y, width] = finishes[front && normal.getZ(i) === 1 ? front : name];
+    // Use the same grain scale on the roof and on a thin rail. Leave a border around the artwork.
+    const label = width > 1 || cloth;
+    const a = Math.abs(normal.getX(i)) > .5 ? position.getZ(i) : position.getX(i);
+    const b = Math.abs(normal.getY(i)) > .5 ? position.getZ(i) : position.getY(i);
+    const u = label ? .1 + uv.getX(i) * (width - .2) : .5 + .17 * a;
+    const v = label ? .1 + .8 * uv.getY(i) : .5 + .17 * b;
+    uv.setXY(i, (x + u) / 8, (3 - y + v) / 4);
+  }
+}
+
 function shelterParts(material) {
-  const parts = new THREE.Group();
-  const up = new THREE.Vector3(0, 1, 0);
-  function part(name, geometry, center, front) {
-    const { uv, normal, position } = geometry.attributes;
-    const cloth = flagColors.includes(name);
-    for (let i = 0; i < uv.count; i++) {
-      const [x, y, width] = finishes[front && normal.getZ(i) === 1 ? front : name];
-      // Use the same grain scale on the roof and on a thin rail. Leave a border around the artwork.
-      const label = width > 1 || cloth;
-      const a = Math.abs(normal.getX(i)) > .5 ? position.getZ(i) : position.getX(i);
-      const b = Math.abs(normal.getY(i)) > .5 ? position.getZ(i) : position.getY(i);
-      const u = label ? .1 + uv.getX(i) * (width - .2) : .5 + .17 * a;
-      const v = label ? .1 + .8 * uv.getY(i) : .5 + .17 * b;
-      uv.setXY(i, (x + u) / 8, (3 - y + v) / 4);
-    }
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(...center);
-    parts.add(mesh);
-    return mesh;
-  }
-  function box(name, size, center, front) {
-    return part(name, new THREE.BoxGeometry(...size), center, front);
-  }
-  function rod(name, radius, start, end, segments = 12) {
-    const a = new THREE.Vector3(...start), b = new THREE.Vector3(...end);
-    const cylinder = new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), segments);
-    const mesh = part(name, cylinder, a.clone().lerp(b, .5).toArray());
-    mesh.quaternion.setFromUnitVectors(up, b.sub(a).normalize());
-  }
+  const { parts, part, box, rod } = fixedParts(material, mapFinish);
   function tube(name, radius, points, count) {
     const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
     part(name, new THREE.TubeGeometry(path, count, radius, radius < .01 ? 6 : 10), [0, 0, 0]);
