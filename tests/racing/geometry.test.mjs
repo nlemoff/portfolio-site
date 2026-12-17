@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from '../../public/games/vendor/three.module.min.js';
-import { updateIndexedNormals } from '../../public/games/racing/geometry.js';
+import { terrainGrid, updateIndexedNormals } from '../../public/games/racing/geometry.js';
 import { batchParts } from '../../public/games/racing/graphics.js';
+
+test('The terrain uses the same cell diagonal and winding on both sides of the 16-bit limit', () => {
+  for (const [columns, rows] of [[1, 1], [4, 7], [255, 255]]) {
+    const grid = terrainGrid(columns, rows);
+    const plane = new THREE.PlaneGeometry(1, 1, columns, rows);
+    assert.deepEqual(grid.index.array, plane.index.array);
+    assert.equal(grid.attributes.position.count, plane.attributes.position.count);
+    assert.equal(grid.attributes.uv.count, plane.attributes.uv.count);
+    assert.equal(grid.attributes.normal, undefined);
+  }
+});
 
 test('A new index buffer gives the same surface normals as Three.js, including collapsed faces', () => {
   const geometry = new THREE.PlaneGeometry(123, 74, 72, 24);
@@ -40,6 +51,28 @@ test('A batch retains the vertex order, mirrored faces and texture coordinates o
   assert.deepEqual(uv.array.subarray(0, 8), plane.geometry.attributes.uv.array);
   assert.ok(uv.array.subarray(8).every(value => value === 0));
   assert.ok(mesh.receiveShadow && mesh.castShadow);
+});
+
+test('A batch transforms the surface normals and decodes normalized and interleaved coordinates', () => {
+  const group = new THREE.Group(), material = new THREE.MeshBasicMaterial();
+  const plane = new THREE.PlaneGeometry();
+  const stored = new Uint8Array([0, 255, 128, 255, 0, 0, 128, 0]);
+  plane.setAttribute('uv', new THREE.BufferAttribute(stored, 2, true));
+  const first = new THREE.Mesh(plane, material);
+  const second = new THREE.Mesh(new THREE.PlaneGeometry(), material);
+  const pairs = new THREE.InterleavedBuffer(new Float32Array([1, 0, 1, 2, .5, 1, 3, 0, 0, 4, .5, 0]), 3);
+  second.geometry.setAttribute('uv', new THREE.InterleavedBufferAttribute(pairs, 2, 1));
+  second.rotation.set(.35, -.6, .24);
+  second.scale.set(.73, 1.22, 1.1);
+  second.position.set(4, 2, 1);
+  second.updateMatrix();
+  const expected = second.geometry.clone().applyMatrix4(second.matrix);
+  group.add(first, second);
+  batchParts(group);
+  const { position, normal, uv } = group.children[0].geometry.attributes;
+  assert.deepEqual(position.array.subarray(12), expected.attributes.position.array);
+  assert.deepEqual(normal.array.subarray(12), expected.attributes.normal.array);
+  assert.deepEqual(uv.array, new Float32Array([...Array.from(stored, value => value / 255), 0, 1, .5, 1, 0, 0, .5, 0]));
 });
 
 test('A batch can address vertices beyond the 16-bit index limit', () => {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canvasTex, randomSequence } from './graphics.js';
+import { updateIndexedNormals } from './geometry.js';
 
 const lots = [
   { x: -81, z: 54, yaw: Math.PI, height: .12, width: 120, depth: 30, paint: [364, 94, 6], stands: [-48, -40, -16, -8, 16, 32] },
@@ -32,7 +33,7 @@ function prepareLot({ terrain }, clearings, lot) {
 export function prepareMichiganEvent(land, clearings) {
   for (const lot of lots) prepareLot(land, clearings, lot);
   prepareLot(land, clearings, pad);
-  land.terrain.computeVertexNormals();
+  updateIndexedNormals(land.terrain);
 }
 
 function placement({ x, z, height, yaw }) {

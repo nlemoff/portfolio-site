@@ -548,11 +548,21 @@ export function batchParts(group) {
       normalMatrix.getNormalMatrix(part.matrix);
       const mirrored = part.matrix.determinant() < 0;
       const { position, normal, uv: coords } = part.geometry.attributes;
+      // Copy packed float coordinates together. Other formats need the attribute getters.
+      const packed = coords?.isBufferAttribute && coords.itemSize === 2 && coords.array instanceof Float32Array;
+      if (packed) uv.set(coords.array, 2 * base);
       for (let i = 0; i < position.count; i++) {
         const offset = base + i;
-        point.fromBufferAttribute(position, i).applyMatrix4(part.matrix).toArray(pos, 3 * offset);
-        point.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix).toArray(normals, 3 * offset);
-        if (coords) {
+        const j = 3 * offset;
+        point.fromBufferAttribute(position, i).applyMatrix4(part.matrix);
+        pos[j] = point.x;
+        pos[j + 1] = point.y;
+        pos[j + 2] = point.z;
+        point.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
+        normals[j] = point.x;
+        normals[j + 1] = point.y;
+        normals[j + 2] = point.z;
+        if (coords && !packed) {
           uv[2 * offset] = coords.getX(i);
           uv[2 * offset + 1] = coords.getY(i);
         }

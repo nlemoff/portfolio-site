@@ -415,8 +415,13 @@ export function createCameraEffects(renderer, camera, afterExposure) {
   }
   function prepare(scene) {
     if (!compiled) {
-      for (const { map } of compile(scene)) {
+      for (const { map, uniforms } of compile(scene)) {
         if (map?.isCanvasTexture) pendingMaps.add(map);
+        // The first tire slip can expose these maps after the car leaves the grid.
+        if (!uniforms) continue;
+        for (const { value } of Object.values(uniforms)) {
+          if (value?.isDataTexture) pendingMaps.add(value);
+        }
       }
       compiled = true;
       // Three.js waits for the linker on the first uniform query. Only poll parallel compilers.
@@ -425,7 +430,7 @@ export function createCameraEffects(renderer, camera, afterExposure) {
       }
       return;
     }
-    // Keep the menu responsive while the GPU links programs and accepts the canvas maps.
+    // Keep the menu responsive while the GPU links programs and accepts the maps.
     const deadline = performance.now() + 4;
     for (let i = pendingPrograms.length - 1; i >= 0; i--) {
       const item = pendingPrograms[i];

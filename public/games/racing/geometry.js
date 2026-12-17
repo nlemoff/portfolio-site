@@ -1,4 +1,4 @@
-import { BufferAttribute } from '../vendor/three.module.min.js';
+import { BufferAttribute, BufferGeometry } from '../vendor/three.module.min.js';
 
 // Decode into the final buffer. Older browsers only have the string API.
 export function meshBytes(data) {
@@ -7,6 +7,31 @@ export function meshBytes(data) {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+// The terrain supplies its own positions, texture coordinates, and normals.
+// Split each cell along the same diagonal as the ground height calculation.
+export function terrainGrid(columns, rows) {
+  const grid = new BufferGeometry();
+  const stride = columns + 1, count = stride * (rows + 1);
+  grid.setAttribute('position', new BufferAttribute(new Float32Array(3 * count), 3));
+  grid.setAttribute('uv', new BufferAttribute(new Float32Array(2 * count), 2));
+  const Index = count > 65535 ? Uint32Array : Uint16Array;
+  const indices = new Index(6 * columns * rows);
+  let i = 0;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < columns; x++) {
+      const a = y * stride + x, b = a + stride;
+      indices[i++] = a;
+      indices[i++] = b;
+      indices[i++] = a + 1;
+      indices[i++] = b;
+      indices[i++] = b + 1;
+      indices[i++] = a + 1;
+    }
+  }
+  grid.setIndex(new BufferAttribute(indices, 1));
+  return grid;
 }
 
 // Sum the face normals in index order. The float buffers preserve the rounding of computeVertexNormals.

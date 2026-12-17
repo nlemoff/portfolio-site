@@ -847,7 +847,7 @@ function rebuildCar() {
   wake();
 }
 
-// The embedded menu uses static images. Full screen can prepare the selected model.
+// The arcade uses static images until the driver selects the game.
 let modelChanged = true;
 function selectCar(id) {
   if (!CARS[id] || VP.id === id) return;
@@ -2386,6 +2386,7 @@ function toggleFS(mine) {
 function onFS() {
   const on = !!fsEl(); const b = $('bFull');
   if (on && parentDoc?.fullscreenElement === window.frameElement) window.focus();
+  if (wasFS && !on && pendingStart) cancelStart();
   schedulePreparation();
   b.innerHTML = icon(on ? FS_OUT : FS_IN); b.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen'); b.title = (on ? 'Exit full screen' : 'Full screen') + ' (F)';
   // Esc leaves full screen before the page sees the key, so treat that exit as a pause
@@ -2668,16 +2669,25 @@ function sceneReady() {
   return !modelChanged && !circuitParts && matchesSelection();
 }
 let prepareTimer, prepareFrame, pendingStart;
+// A scroll past the arcade must not allocate the full scene.
+function menuActive() {
+  return !!fsEl() || (!!parentDoc && document.hasFocus());
+}
+if (parentDoc) {
+  addEventListener('focus', schedulePreparation);
+  addEventListener('blur', schedulePreparation);
+}
+function cancelStart() {
+  pendingStart = null;
+  $('title').removeAttribute('aria-busy');
+  releaseKeys();
+}
 function schedulePreparation() {
   clearTimeout(prepareTimer);
   cancelAnimationFrame(prepareFrame);
-  const active = isGameVisible() && (G.mode !== 'title' || !!fsEl());
+  const active = isGameVisible() && (G.mode !== 'title' || menuActive());
   surfaces.setVisible(active);
-  if (!active && pendingStart) {
-    pendingStart = null;
-    $('title').removeAttribute('aria-busy');
-    releaseKeys();
-  }
+  if (!active && pendingStart) cancelStart();
   if (!active || G.mode !== 'title') return;
   selectWeather();
   if (pendingStart) {
@@ -2688,7 +2698,7 @@ function schedulePreparation() {
   if (!sceneReady() || !optics.prepared) prepareTimer = setTimeout(prepareMenuFrame, 350);
 }
 function prepareMenuFrame() {
-  if (G.mode !== 'title' || !fsEl() || !isGameVisible()) return;
+  if (G.mode !== 'title' || !menuActive() || !isGameVisible()) return;
   if (!sceneReady()) {
     prepareScenePart();
     prepareFrame = requestAnimationFrame(prepareMenuFrame);
@@ -2715,7 +2725,7 @@ function prepareRun(start) {
   if (G.mode === 'title') {
     $('loadStatus').textContent = 'Preparing ' + TD.name + ' · ' + VP.name;
     $('title').setAttribute('aria-busy', 'true');
-    if (fsEl() && !sceneReady()) {
+    if (menuActive() && !sceneReady()) {
       pendingStart = start;
       schedulePreparation();
       return;
@@ -3180,11 +3190,14 @@ function simulate(dt) {
    frame for the new state and then stops requesting frames until wake() is called. */
 let rafId = 0;
 function firstFrame(now) {
-  // Keep the full-screen menu responsive while the decoder finishes. Bound the wait on slow devices.
-  if (fsEl() && isGameVisible() && surfaces.decoding && now - lastT < 1250) {
-    if (!optics.prepared && surfaces.probe.image.width > 1) prepareShaders();
-    rafId = requestAnimationFrame(firstFrame);
-    return;
+  // A draw before the shader links can block the browser even after the last image loads.
+  if (menuActive() && isGameVisible() && now - lastT < 1250) {
+    const canCompile = surfaces.probe.image.width > 1;
+    if (canCompile && !optics.prepared) prepareShaders();
+    if (surfaces.decoding || (canCompile && !optics.prepared)) {
+      rafId = requestAnimationFrame(firstFrame);
+      return;
+    }
   }
   $('title').removeAttribute('aria-busy');
   lastT = now;

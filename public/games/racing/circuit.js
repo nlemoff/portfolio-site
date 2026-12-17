@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { updateIndexedNormals } from './geometry.js';
+import { terrainGrid, updateIndexedNormals } from './geometry.js';
 import { canvasTex, randomSequence } from './graphics.js';
 import { apronWidth, curbProfile, curbRamp, shoulderScale } from './road.js';
 
@@ -21,9 +21,14 @@ export function terrainQueries(track, trackId) {
   const { nearest, wallAt, bankAt } = track.edges;
   const relief = { ridge: .66, michigan: .035, monza: .32, donington: .51, spa: 1.21 }[trackId];
   function height(x, y, near = nearest(x, y)) {
-    const r = Math.hypot(x, y), angle = Math.atan2(y, x);
+    if (near.d <= 18) return near.h - .26;
+    const r = Math.hypot(x, y);
     const foothills = 9 * Math.sin(.015 * x + 1.3) * Math.cos(.018 * y) + 5 * Math.sin(.039 * x - .023 * y);
-    const peaks = 12 + 6 * Math.sin(angle * 5 + 1) + 5 * Math.sin(angle * 13) + 2 * Math.sin(angle * 29);
+    let peaks = 0;
+    if (r > 360) {
+      const angle = Math.atan2(y, x);
+      peaks = 12 + 6 * Math.sin(angle * 5 + 1) + 5 * Math.sin(angle * 13) + 2 * Math.sin(angle * 29);
+    }
     const hills = relief * (12 + foothills + smooth(r, 360, 585) * peaks);
     return mix(near.h - .26, hills, smooth(near.d, 18, 79));
   }
@@ -51,7 +56,7 @@ export function terrainQueries(track, trackId) {
     };
   }
   const east = axis(X), south = axis(Y), row = east.count + 1;
-  const terrain = new THREE.PlaneGeometry(1, 1, east.count, south.count);
+  const terrain = terrainGrid(east.count, south.count);
   const { position } = terrain.attributes;
   const heights = new Float32Array(position.count);
   for (let i = 0; i < position.count; i++) {
@@ -1133,7 +1138,8 @@ function steelRails(rails, sections, repeats, track, side, height) {
   for (let i = 0; i < sections.length;) {
     if (sections[i].wall) { i++; continue; }
     const end = railSpan(sections, i);
-    edge(i);
+    // Each span starts at the last row of the previous span unless a wall divides them.
+    if (i === 0 || sections[i - 1].wall) edge(i);
     edge(end % sections.length);
     rails.connect(profile.length + 1, -side);
     i = end;

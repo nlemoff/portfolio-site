@@ -254,6 +254,43 @@ test('A cold start yields to the browser and stops if the driver leaves full scr
   assert.ok(await page.locator('#loadStatus').isHidden());
 });
 
+test('The embedded arcade prepares the track only after the driver selects the game', async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route('http://game.test/', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<button>House</button><iframe width="640" height="360" src="/games/racing/index.html"></iframe>',
+  }));
+  await page.route('http://game.test/games/**', route => route.fulfill({ path: 'public' + new URL(route.request().url()).pathname }));
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
+  await page.goto('http://game.test/', { timeout: 60_000 });
+  const frame = page.frames()[1];
+  await frame.waitForFunction(() => window.__racing.G.inView);
+  await frame.evaluate(() => {
+    const { renderer } = window.__racing;
+    renderer.render = () => {};
+    renderer.compile = () => new Set();
+    renderer.initTexture = texture => texture.onUpdate?.(texture);
+    window.createImageBitmap = async () => ({ close() {} });
+  });
+  const status = () => frame.evaluate(() => {
+    const { scene, car3, renderer } = window.__racing;
+    return [!!scene.getObjectByName('Terrain'), !!car3, renderer.domElement.width];
+  });
+  await page.clock.runFor(1200);
+  assert.deepEqual(await status(), [false, false, 1]);
+  await page.locator('iframe').focus();
+  await page.clock.runFor(400);
+  assert.deepEqual(await status(), [true, false, 1]);
+  await page.locator('button').focus();
+  await page.clock.runFor(800);
+  assert.deepEqual(await status(), [true, false, 1]);
+  await frame.locator('#goBtn').click();
+  await page.clock.runFor(1600);
+  assert.ok(await frame.evaluate(() => window.__racing.G.cdT > 0));
+});
+
 test('The full-screen menu prepares maps for each selected car before the first draw', async t => {
   const page = await loadGame(t);
   await page.evaluate(async () => {
@@ -261,7 +298,7 @@ test('The full-screen menu prepares maps for each selected car before the first 
     const init = renderer.initTexture;
     const maps = window.preparedMaps = new Set();
     renderer.initTexture = texture => {
-      if (texture.isCanvasTexture) maps.add(texture);
+      maps.add(texture);
       init.call(renderer, texture);
     };
     await document.documentElement.requestFullscreen();
@@ -271,17 +308,54 @@ test('The full-screen menu prepares maps for each selected car before the first 
     await page.locator('[data-car="' + id + '"]').click();
     await page.clock.runFor(1600);
     const state = await page.evaluate(() => {
-      const { G, VP, renderer, car3 } = window.__racing;
+      const { G, VP, renderer, car3, scene } = window.__racing;
       const maps = [];
       car3.g.traverse(({ material }) => {
         if (material?.map?.isCanvasTexture) maps.push(material.map);
       });
+      const effects = new Set();
+      scene.traverse(({ material }) => {
+        const uniforms = material?.uniforms;
+        if (uniforms?.rubber) effects.add(uniforms.rubber.value);
+        if (uniforms?.turbulence) effects.add(uniforms.turbulence.value);
+      });
       return { id: VP.id, menu: G.mode, width: renderer.domElement.width,
         ready: maps.length > 0 && maps.every(map => window.preparedMaps.has(map)),
+        effects: [...effects].filter(map => window.preparedMaps.has(map)).length,
         error: renderer.getContext().getError() };
     });
-    assert.deepEqual(state, { id, menu: 'title', width: 1, ready: true, error: 0 });
+    assert.deepEqual(state, { id, menu: 'title', width: 1, ready: true, effects: 2, error: 0 });
   }
+});
+
+test('The grid waits for a pending shader without a synchronous draw', async t => {
+  const page = await openGame(t);
+  await page.evaluate(async () => {
+    const { renderer } = window.__racing;
+    // Complete each texture upload immediately. Only the shader can delay the first frame.
+    window.createImageBitmap = async () => ({ close() {} });
+    renderer.initTexture = texture => texture.onUpdate?.(texture);
+    const has = renderer.extensions.has;
+    renderer.extensions.has = name => name === 'KHR_parallel_shader_compile' || has(name);
+    const shader = window.shader = { ready: false, polls: 0, reads: 0 };
+    renderer.info.programs.push({
+      program: {},
+      isReady() { shader.polls++; return shader.ready; },
+      getUniforms() { shader.reads++; },
+    });
+    renderer.compile = () => new Set();
+    await document.documentElement.requestFullscreen();
+  });
+  await page.clock.runFor(1800);
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(160);
+  assert.ok(await page.evaluate(() => window.shader.polls > 0));
+  assert.equal(await page.evaluate(() => window.__racing.G.cdT), 0);
+  assert.equal(await page.evaluate(() => window.shader.reads), 0);
+  await page.evaluate(() => { window.shader.ready = true; });
+  await page.clock.runFor(160);
+  assert.equal(await page.evaluate(() => window.shader.reads), 1);
+  assert.ok(await page.evaluate(() => window.__racing.G.cdT > 0));
 });
 
 test('The full sky replaces a placeholder after the first GPU upload', async t => {

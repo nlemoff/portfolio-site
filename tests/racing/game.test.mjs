@@ -215,23 +215,25 @@ test('Ridge time trial', async t => {
     const result = await page.evaluate(() => {
       const { geometry, material } = window.__racing.scene.getObjectByName('Guardrail');
       const { position, normal, uv } = geometry.attributes;
-      let stride = 1, rises = 0, joints = 0, gap = 0;
+      let stride = 1, rises = 0, joints = 0, shared = 0;
       while (stride < position.count && uv.getY(stride) > 0) {
         if (normal.getY(stride) > .2 && normal.getY(stride - 1) < -.2) rises++;
         stride++;
       }
-      for (let i = 2 * stride; i < position.count; i += 2 * stride) {
-        if (uv.getX(i) !== uv.getX(i - stride)) continue;
+      const span = (stride - 1) * 6;
+      if (!span) throw new Error('The rail has no folds.');
+      for (let i = span; i < geometry.index.count; i += span) {
+        const end = geometry.index.getX(i - span) + stride;
+        const start = geometry.index.getX(i);
+        if (uv.getX(start) !== uv.getX(end)) continue;
         joints++;
-        for (let k = 3 * i; k < 3 * (i + stride); k++) {
-          gap = Math.max(gap, Math.abs(position.array[k] - position.array[k - 3 * stride]));
-        }
+        if (start === end) shared++;
       }
-      return { rises, joints, gap, map: material.map.name, metal: material.metalnessMap.name };
+      return { rises, joints, shared, map: material.map.name, metal: material.metalnessMap.name };
     });
     assert.equal(result.rises, 6);
     assert.ok(result.joints > 0);
-    assert.equal(result.gap, 0);
+    assert.equal(result.shared, result.joints);
     assert.equal(result.map, 'rail');
     assert.equal(result.metal, 'zinc');
   });
