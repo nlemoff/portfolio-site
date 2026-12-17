@@ -1394,7 +1394,8 @@ function* assembleCircuit() {
   updateRaceCamera = createRaceCamera(camera, T, project, trackH);
   setGuide = createGuide(scene, T, RL, HALF_W);
   wetRoad = surfaces.water ? dampRoad(circuit, effects) : null;
-  circuit.scenery.install(circuitLight.sun, circuit.grass, frustum => updateFlags(Tm.flags, circuit.windTime.value, frustum));
+  circuit.scenery.install(circuitLight.sun, circuit.grass,
+    frustum => updateFlags(Tm.flags, circuit.windTime.value, frustum), () => prefs.ultra || !!wetRoad);
   paintLine();
 }
 

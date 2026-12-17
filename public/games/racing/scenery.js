@@ -178,7 +178,13 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
     for (const plane of frustum.planes) if (plane.distanceToPoint(bounds.center) < bounds.radius) return false;
     return true;
   }
-  function select(camera, height, shadows) {
+  const lightDirection = new THREE.Vector3(), shadowPlanes = [];
+  function castsIntoView({ center, radius }) {
+    // Allow one meter for branch motion, the receiver bias, and the shadow filter.
+    for (const plane of shadowPlanes) if (plane.distanceToPoint(center) < -radius - 1) return false;
+    return true;
+  }
+  function select(camera, height, shadows, localSun) {
     eye.setFromMatrixPosition(camera.matrixWorld);
     direction.setFromMatrixColumn(camera.matrixWorld, 2).negate();
     transform.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -191,6 +197,14 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
       (1 + Math.abs(projection[9])) / projection[5]);
     const main = camera === mainCamera && camera.isPerspectiveCamera;
     const driving = main && nearRadius < 1 && !photoActive?.();
+    shadowPlanes.length = 0;
+    if (driving && localSun) {
+      lightDirection.subVectors(localSun.position, localSun.target.position);
+      // Beyond these planes a shadow ray can only travel farther outside the view.
+      for (const plane of frustum.planes) {
+        if (plane.normal.dot(lightDirection) >= 0) shadowPlanes.push(plane);
+      }
+    }
     const hills = main && terrain?.aboveGround(eye, nearRadius + .1);
     // The near plane must stay outside the full depth of the garage.
     const checkGarage = driving && garage && frustum.intersectsSphere(garage.bounds) &&
@@ -218,7 +232,7 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
         const point = bounds.center;
         if (!cell.visible || (!cell.inside && !frustum.intersectsSphere(bounds)) ||
             (cell.checkWalls && blocked(bounds))) {
-          if (shadow && cell.shadow && shadows.intersectsSphere(bounds)) shadow.place(i);
+          if (shadow && cell.shadow && shadows.intersectsSphere(bounds) && castsIntoView(bounds)) shadow.place(i);
           continue;
         }
         const depth = (point.x - eye.x) * direction.x + (point.y - eye.y) * direction.y + (point.z - eye.z) * direction.z;
@@ -248,7 +262,7 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
       shadow?.finish();
     }
   }
-  function install(sun, grass, updateFlags) {
+  function install(sun, grass, updateFlags, sharedShadows) {
     const previous = scene.onBeforeRender;
     scene.onBeforeRender = (renderer, world, camera) => {
       const target = renderer.getRenderTarget();
@@ -262,7 +276,9 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
         sun.shadow.updateMatrices(sun);
         shadows = sun.shadow.getFrustum();
       }
-      select(camera, height, shadows);
+      // The grid reuses shadows between frames. The mirror and paint cameras need other angles.
+      const localSun = shadows && renderer.shadowMap?.autoUpdate && !sharedShadows?.() ? sun : null;
+      select(camera, height, shadows, localSun);
       grass?.select(eye, frustum);
       updateFlags?.(frustum);
     };

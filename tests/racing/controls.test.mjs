@@ -1679,6 +1679,53 @@ test('A wall hides objects only inside its outline and a tree behind the camera 
   assert.equal(report.cast, false);
 });
 
+test('Only a private shadow map can omit trees that cast away from the camera', async t => {
+  const page = await openGame(t);
+  const result = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { createScenery } = await import('./scenery.js');
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(90, 1, .1, 100);
+    let photo = false, shared = false;
+    const trees = createScenery(scene, camera, null, () => photo);
+    const model = { name: 'Tree', geometry: new THREE.SphereGeometry(), material: new THREE.MeshBasicMaterial(), castShadow: true };
+    const items = [-10, -7, 10].map(x => ({
+      bounds: new THREE.Sphere(new THREE.Vector3(x, 0, -5), 1), height: 2,
+      matrix: new THREE.Matrix4().makeTranslation(x, 0, -5), color: new THREE.Color(),
+    }));
+    trees.add(items, [[model], [model]], [200]);
+    const sun = new THREE.DirectionalLight();
+    sun.castShadow = true;
+    Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.position.set(30, 5, -5);
+    sun.target.position.set(0, 0, -5);
+    sun.updateMatrixWorld();
+    sun.target.updateMatrixWorld();
+    trees.install(sun, null, null, () => shared);
+    const renderer = { getRenderTarget: () => null, domElement: { height: 900 }, shadowMap: { autoUpdate: true } };
+    function draw() {
+      scene.onBeforeRender(renderer, scene, camera);
+      const mesh = scene.children.find(child => child.visible && child.castShadow);
+      mesh.onBeforeShadow();
+      const xs = Array.from({ length: mesh.count }, (_, i) => mesh.instanceMatrix.getComponent(i, 12));
+      mesh.onAfterShadow();
+      return xs;
+    }
+    const main = draw();
+    shared = true;
+    const mirror = draw();
+    shared = false;
+    photo = true;
+    const capture = draw();
+    photo = false;
+    renderer.shadowMap = { autoUpdate: false, needsUpdate: true };
+    return { main, mirror, capture, grid: draw() };
+  });
+  // The tree at -7 m stays in the margin for the shadow filter and branch motion.
+  assert.deepEqual(result.main, [-7, 10]);
+  for (const pass of [result.mirror, result.capture, result.grid]) assert.deepEqual(pass, [-10, -7, 10]);
+});
+
 test('The garage hides distant objects only in the main view and keeps the shadow pass intact', async t => {
   const page = await openGame(t);
   const result = await page.evaluate(async () => {
