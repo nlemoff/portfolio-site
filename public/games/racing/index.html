@@ -168,7 +168,7 @@
     <button class="btn" id="setupAssist">ABS and traction control <b>On</b></button>
     <button class="btn" id="setupAid">Driver aid <b>Off</b></button>
   </div>
-  <p>The driver aid limits steering and pedal inputs from a keyboard or gamepad.</p>
+  <p>The driver aid limits steering and pedal inputs from a keyboard or gamepad. With both settings off, hold Shift for full pedal travel.</p>
   <form method="dialog"><button class="btn go" id="setupDone">Done</button></form>
 </dialog>
 
@@ -206,6 +206,7 @@
     <div><dt>Photo mode</dt><dd><kbd>V</kbd></dd></div>
     <div><dt>Skip 5 seconds</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
   </dl>
+  <p>With both assists and the driver aid off, the keys apply gradual pressure. Hold Shift with a pedal key for full throttle or maximum braking.</p>
   <div class="guide-key"><span>Accelerate</span><span>Hold speed</span><span>Brake</span></div>
   <p>Use the pause menu to change assists or turn on the driver aid. Auto adjusts the resolution. Ultra adds live reflections and supports up to 4K.</p>
   <p id="padHint" class="hidden">Use the left stick to steer. Use RT and LT to drive. Select a car with LB and RB. Press X for the line, Y for the camera, and Start to pause.</p>
@@ -653,6 +654,10 @@ function applyCar(id) {
   VP.Tbw = 2 * TY.mu0 * 1.3 * fzFront * VP.rw / c.bias;
   VP.Pmech = c.Pmax * 0.92;                                    // pack power through the inverter + motor (92%, estimate)
   VP.mu = TY.mu0 * surfaceGrip();                               // Nominal grip at the reference load.
+  // The manual pedal keys use fixed ranges for the car and surface. They do
+  // not sense wheel slip. Leave room for brake bias and lateral tire forces.
+  VP.keyBrakeDecel = .70 * VP.mu * VP.g;
+  VP.keyDriveForce = .85 * VP.mu * VP.g * VP.m * (1 - VP.front);
   VP.splitSteering = VP.id === 'sn5' && isSimulation();
   WX[0] = WX[1] = VP.a; WX[2] = WX[3] = -VP.b; WY[0] = WY[2] = VP.tw / 2; WY[1] = WY[3] = -VP.tw / 2;
 }
@@ -1866,6 +1871,7 @@ const keys = new Map(), touchKeys = new Set();
 const driveKeys = {
   ArrowLeft: { steer: 1 }, KeyA: { steer: 1 }, ArrowRight: { steer: -1 }, KeyD: { steer: -1 },
   ArrowUp: { throttle: true }, KeyW: { throttle: true }, ArrowDown: { brake: true }, KeyS: { brake: true },
+  ShiftLeft: { fullPedal: true }, ShiftRight: { fullPedal: true },
 };
 function pressDriveKey(code, time) {
   const action = driveKeys[code];
@@ -3207,7 +3213,7 @@ if ('IntersectionObserver' in window) {
 function inputs(dt, remaining = 1) {
   if (G.mode !== 'racing') return { thr: 0, brakeOnly: true, brake: G.mode === 'done' ? 0.35 : 0, delta: G.mode === 'done' ? clamp(-car.d * 0.05 - wrapA(car.psi - Math.atan2(T.TY[car.idx], T.TX[car.idx])) * 1.2, -1, 1) * 0.25 : 0 };
   let ks = Number(touchKeys.has('ArrowLeft')) - Number(touchKeys.has('ArrowRight'));
-  let kt = touchKeys.has('ArrowUp'), kb = touchKeys.has('ArrowDown');
+  let kt = touchKeys.has('ArrowUp'), kb = touchKeys.has('ArrowDown'), fullPedal = false;
   if (ks) RAWK.keyboard = false;
   // Map order gives the last steering key priority until the driver releases it.
   for (const [code, key] of keys) {
@@ -3219,6 +3225,7 @@ function inputs(dt, remaining = 1) {
     }
     if (key.throttle) kt = true;
     if (key.brake) kb = true;
+    if (key.fullPedal) fullPedal = true;
     key.start = null;
     if (key.steps) {
       key.applied = true;
@@ -3236,11 +3243,16 @@ function inputs(dt, remaining = 1) {
     if (isSimulation()) demand.reversePedal = it.thr ? 0 : it.brake;
     return demand;
   }
-  // raw (default): no driver model. Keys steer through keySteer (speed-sensitive, below); throttle and brake are
-  // on or off. A stick maps straight to lock.
   if (digital) {
     const steer = RAWK.keyboard ? keyboardSteer : keySteer;
-    RAWK.d = steer(RAWK.d, ks, Math.hypot(car.vx, car.vy), dt);
+    const speed = Math.hypot(car.vx, car.vy);
+    RAWK.d = steer(RAWK.d, ks, speed, dt);
+    if (!prefs.assist && !fullPedal) {
+      // At high speed, the motor power limit allows full throttle in the normal range.
+      const thr = kt ? Math.min(1, car.thr + dt / .30, VP.keyDriveForce / Math.max(1, motorForce(speed))) : 0;
+      const brake = kb ? Math.min(1, car.brk + 3 * dt, VP.keyBrakeDecel * VP.m * VP.rw / VP.Tbw) : 0;
+      return { delta: RAWK.d, thr, brake, reversePedal: kb ? 1 : 0 };
+    }
     return { delta: RAWK.d, thr: kt ? 1 : 0, brake: kb ? 1 : 0 };
   }
   RAWK.keyboard = false;

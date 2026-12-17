@@ -997,6 +997,69 @@ test('A throttle tap between frames lasts for the measured number of physics ste
   assert.deepEqual(samples, [1, 1, 1, 0, 0]);
 });
 
+test('The SN5 can brake on dry pavement without ABS and lock its wheels with Shift', async t => {
+  const page = await openGame(t);
+  const stops = await page.evaluate(() => {
+    const { car, prefs, G, applyCar, placeCar, syncWheels, inputs, physStep } = window.__racing;
+    Object.assign(prefs, { handling: 'simulation', assist: false, aid: false });
+    applyCar('sn5');
+    G.mode = 'racing';
+    function stop(modifier) {
+      placeCar(0);
+      car.vx = 120 / 3.6;
+      syncWheels();
+      const codes = modifier ? [modifier, 'KeyS'] : ['ArrowDown'];
+      for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code }));
+      let locked = false;
+      for (let i = 0; i < 240; i++) {
+        physStep(1 / 240, inputs(1 / 240), true);
+        if (car.w.some(w => w === 0)) locked = true;
+      }
+      for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code }));
+      return { locked, speed: car.vx, brake: car.brk };
+    }
+    return [stop(), stop('ShiftLeft'), stop('ShiftRight'), stop()];
+  });
+  for (const result of [stops[0], stops[3]]) {
+    assert.equal(result.locked, false);
+    assert.ok(result.speed < 22);
+    assert.ok(result.brake > .2 && result.brake < .4);
+  }
+  for (const result of [stops[1], stops[2]]) {
+    assert.equal(result.locked, true);
+    assert.equal(result.brake, 1);
+  }
+});
+
+test('Manual throttle keys have a progressive range and leave analog pedals unchanged', async t => {
+  const page = await openGame(t);
+  const pedal = await page.evaluate(() => {
+    const { prefs, G, applyCar, car, inputs, PAD } = window.__racing;
+    Object.assign(prefs, { handling: 'simulation', assist: false, aid: false });
+    applyCar('sn5');
+    G.mode = 'racing';
+    const read = () => inputs(1 / 240).thr;
+    dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
+    const initial = read();
+    car.thr = 1;
+    const launch = read();
+    car.vx = 30;
+    const straight = read();
+    car.vx = 0;
+    dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftRight' }));
+    const full = read();
+    dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
+    Object.assign(PAD, { kind: 'pad', steer: 0, thr: .97, brake: 0 });
+    const analog = read();
+    return { initial, launch, straight, full, analog };
+  });
+  assert.ok(pedal.initial > 0 && pedal.initial < .02);
+  assert.ok(pedal.launch > .6 && pedal.launch < .9);
+  assert.equal(pedal.straight, 1);
+  assert.equal(pedal.full, 1);
+  assert.equal(pedal.analog, .97);
+});
+
 test('A steering tap between frames moves the wheel for one image', async t => {
   const page = await openGame(t);
   await page.locator('#goBtn').click();
