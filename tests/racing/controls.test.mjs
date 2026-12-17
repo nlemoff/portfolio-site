@@ -577,6 +577,7 @@ test('The verge at the Spa hairpin meets the rail below the upper bank', async t
   await page.clock.runFor(80);
   const result = await page.evaluate(async () => {
     const THREE = await import('three');
+    const { pavedHeight, grassHeight } = await import('./road.js');
     const { scene, T } = window.__racing;
     const wall = scene.getObjectByName('Retaining wall');
     wall.material.side = THREE.DoubleSide;
@@ -586,9 +587,14 @@ test('The verge at the Spa hairpin meets the rail below the upper bank', async t
     return {
       ground: T.surfaceAt(-297.55, 40.225),
       obstruction: ray.intersectObject(wall).length > 0,
+      apron: pavedHeight(scene, -298.4, 39.55),
+      verge: grassHeight(scene, -298.4, 39.575),
     };
   });
-  assert.deepEqual(result, { ground: 'grass', obstruction: false });
+  assert.equal(result.ground, 'grass');
+  assert.equal(result.obstruction, false);
+  assert.ok(Number.isFinite(result.apron) && Number.isFinite(result.verge));
+  assert.ok(Math.abs(result.apron - result.verge) < .015);
 });
 
 test('The brake holds the car on a hill and the car rolls freely in either gear', async t => {

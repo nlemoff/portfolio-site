@@ -731,7 +731,8 @@ function vergeMaterial(surfaces) {
 }
 
 // The upper bank at a hairpin must follow the rail across any skipped samples.
-function bankSections(track, side, land) {
+function bankSections(circuit, side) {
+  const { track, land, halfWidth, kerbWidth, scales } = circuit;
   const { N, X, Y, H, NX, NY } = track;
   const samples = track.edges.samples[side];
   let bank;
@@ -739,14 +740,28 @@ function bankSections(track, side, land) {
     const a = samples[i], b = samples[(i + 1) % samples.length];
     const count = (b - a + N) % N;
     if (count <= 1 || Math.abs(H[b] - H[a]) <= .12) continue;
-    bank ??= { X: X.slice(), Y: Y.slice(), H: H.slice(), NX, NY, folded: new Uint8Array(N) };
+    bank ??= { X: X.slice(), Y: Y.slice(), H: H.slice(), NX, NY, crossSlope: new Float32Array(N) };
     const start = land.at(a, side * land.wallAt(a, side)), end = land.at(b, side * land.wallAt(b, side));
+    // The apron can turn through a hairpin in a fraction of the centerline distance.
+    // Spread the height change along the apron edge. Keep the asphalt level across the track.
+    const points = [];
+    let length = 0;
+    for (let j = 0; j <= count; j++) {
+      const k = (a + j) % N;
+      const width = (kerbWidth + apronWidth(circuit, k, side)) * scales[side][k];
+      const p = land.at(k, side * (halfWidth + width));
+      if (j) length += Math.hypot(p.x - points[j - 1].x, p.y - points[j - 1].y);
+      points.push({ x: p.x, y: p.y, width, length });
+    }
     for (let j = 1; j < count; j++) {
       const k = (a + j) % N, u = j / count, d = side * land.wallAt(k, side);
       bank.X[k] = mix(start.x, end.x, u) - d * NX[k];
       bank.Y[k] = mix(start.y, end.y, u) - d * NY[k];
       bank.H[k] = mix(start.h, end.h, u);
-      bank.folded[k] = 1;
+      if (length && points[j].width > 0) {
+        const height = mix(start.h, end.h, points[j].length / length);
+        bank.crossSlope[k] = (height - H[k]) / points[j].width;
+      }
     }
   }
   return bank ?? track;
@@ -765,7 +780,10 @@ function edges(circuit) {
   const stone = new THREE.Color('#999789'), apron = new THREE.Color(finish[trackId].apron);
   const grass = new THREE.Color(), tint = new THREE.Color();
   for (const side of [-1, 1]) {
-    const outerBank = bankSections(t, side, land);
+    const outerBank = bankSections(circuit, side);
+    const slope = outerBank.crossSlope;
+    if (slope) circuit.crossSlope[side] = slope;
+    const riseAt = (i, width) => slope ? slope[i] * Math.max(0, width - halfWidth) : 0;
     const scales = circuit.scales[side];
     let previous;
     for (let k = 0; k <= t.N; k++) {
@@ -784,9 +802,9 @@ function edges(circuit) {
       const grade = Math.min(.075, .5 * t.ds * Math.abs(t.HD[i]));
       const recess = t.kerb[i] ? grade * smooth(side * t.K[i], .095, .158) : 0;
       const grassEdge = edge + .48 * scales[i];
-      // The wider bank across a fold needs less clearance under the apron.
-      const drop = outerBank.folded?.[i] ? .7 * recess : recess;
-      const vergeRows = [[edge, .009, .59], [grassEdge, -recess, .98], [Math.max(grassEdge + .04, wall - .6), -.025 - drop, 1],
+      // At the hairpin, place the grass 4 mm below the outer edge of the apron.
+      const seam = slope?.[i] && t.kerb[i] ? [paved, .006, 1] : [Math.max(grassEdge + .04, wall - .6), -.025 - recess, 1];
+      const vergeRows = [[edge, .009, .59], [grassEdge, -recess, .98], seam,
         [wall + .04, -.035, .42], [lip, -.07, .88], [bank, bottom, .74]];
       for (const [d, h, light] of vergeRows) {
         const row = d > wall ? outerBank : t;
@@ -795,7 +813,7 @@ function edges(circuit) {
         const dry = smooth(patch, .28, .86);
         grass.setRGB(r * (.75 + .54 * dry), g * (.84 - .06 * dry), b * (1.08 + .21 * dry));
         grass.multiplyScalar(shade * light);
-        verge.point(row, i, side * d, h, x / 4, y / 4, grass);
+        verge.point(row, i, side * d, d > wall ? h : h + riseAt(i, d), x / 4, y / 4, grass);
         soil.push(d - paved, wear, d - halfWidth);
       }
       // Map the material in vertical meters where a bank needs a retaining wall.
@@ -815,7 +833,7 @@ function edges(circuit) {
       for (const d of [halfWidth, edge]) {
         const dirt = d === edge ? .51 + .14 * Math.sin(i * .73 + side) : .91;
         tint.copy(stone).multiplyScalar(dirt * shade);
-        shoulder.point(t, i, side * d, d === edge ? .009 : .02, d / 2, k / concretePanels, tint);
+        shoulder.point(t, i, side * d, d === edge ? .009 + riseAt(i, d) : .02, d / 2, k / concretePanels, tint);
       }
       if (k) shoulder.connect(2, -side);
       if (!k || !t.kerb[k - 1] || !t.kerb[i]) continue;
@@ -831,14 +849,15 @@ function edges(circuit) {
           const exposed = .038 + apex * (offset < .5 ? .24 : .08);
           tint.copy(color).lerp(stone, exposed).multiplyScalar(light * wear);
           const width = halfWidth + (d > 0 ? d * scales[j] : d);
-          curb.point(t, j, side * width, height, (offset + .15) / 1.15, v, tint);
+          curb.point(t, j, side * width, height + riseAt(j, width), (offset + .15) / 1.15, v, tint);
         }
         const inner = halfWidth + kerbWidth * scales[j];
         const width = apronWidth(circuit, j, side);
         const outer = inner + width * scales[j];
-        runoff.point(t, j, side * inner, .023, 0, v, tint.copy(apron).multiplyScalar(.71 * wear));
-        runoff.point(t, j, side * (outer - apronInset(width) * scales[j]), .015, .6, v, apron);
-        runoff.point(t, j, side * outer, .01, .67, v, tint.copy(apron).lerp(stone, .17).multiplyScalar(.52));
+        const inset = outer - apronInset(width) * scales[j];
+        runoff.point(t, j, side * inner, .023 + riseAt(j, inner), 0, v, tint.copy(apron).multiplyScalar(.71 * wear));
+        runoff.point(t, j, side * inset, .015 + riseAt(j, inset), .6, v, apron);
+        runoff.point(t, j, side * outer, .01 + riseAt(j, outer), .67, v, tint.copy(apron).lerp(stone, .17).multiplyScalar(.52));
       }
       const arc = scales[k - 1] < 1 || scales[i] < 1
         ? { steps: 12, x0: t.TX[k - 1], z0: -t.TY[k - 1], x1: t.TX[i], z1: -t.TY[i] }
@@ -862,6 +881,7 @@ function edges(circuit) {
 
 export function buildCircuit(options) {
   ground(options);
+  options.crossSlope = {};
   options.curb = curbProfile(options.kerbWidth);
   options.scales = { '-1': shoulderScale(options, -1), '1': shoulderScale(options, 1) };
   const contact = { pose: new THREE.Vector4(), axles: new THREE.Vector3(), front: new THREE.Vector4() };

@@ -31,7 +31,15 @@ function asphaltHeight(circuit, p, x, y) {
   const a = (x - X[i]) * TX[i] + (y - Y[i]) * TY[i];
   const b = (X[j] - x) * TX[j] + (Y[j] - y) * TY[j];
   const t = a + b > 1e-6 ? Math.max(0, Math.min(1, a / (a + b))) : p.t;
-  return H[i] + t * (H[j] - H[i]) + .02;
+  const height = H[i] + t * (H[j] - H[i]) + .02;
+  // The suspension follows the same cross slope as the curb and apron.
+  const slope = circuit.crossSlope?.[p.d < 0 ? -1 : 1];
+  if (!slope || (!slope[i] && !slope[j])) return height;
+  const rise = k => {
+    const width = Math.abs((x - X[k]) * TY[k] - (y - Y[k]) * TX[k]);
+    return slope[k] * Math.min(circuit.kerbWidth, Math.max(0, width - circuit.halfWidth));
+  };
+  return height + (1 - t) * rise(i) + t * rise(j);
 }
 
 export function sampleWheel(wheel, circuit, p, x, y) {
