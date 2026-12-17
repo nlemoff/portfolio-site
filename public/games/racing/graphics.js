@@ -136,6 +136,12 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
     map.anisotropy = 4;
     return map;
   }
+  function masonry(id, current) {
+    const name = { monza: 'banking', donington: 'sandstone' }[id];
+    if (current?.name === name) return current ?? null;
+    current?.dispose();
+    return name ? read(name, '#9e9280', true) : null;
+  }
   return {
     setVisible: uploads.setVisible,
     get decoding() { return uploads.decoding; },
@@ -143,6 +149,7 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
     probe: read(initial.probe, '#353d47'),
     ridge: mountains(trackId, initial.sky),
     relief: reliefMap(trackId),
+    masonry: masonry(trackId),
     water: null,
     selectSurface(handling) {
       if (handling === 'damp') {
@@ -156,6 +163,7 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
       const { sky, probe } = lightingPreset(id, choice);
       this.ridge = mountains(id, sky, this.ridge);
       this.relief = reliefMap(id, this.relief);
+      this.masonry = masonry(id, this.masonry);
       if (this.sky.name !== sky) {
         this.sky.dispose();
         this.sky = panorama(sky);

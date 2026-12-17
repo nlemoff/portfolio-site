@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { canvasTex, randomSequence } from './graphics.js';
 import { marshalClearings } from './marshal.js';
 import { prepareMichiganEvent } from './michigan-event.js';
+import { buildSpeedway } from './speedway.js';
+import { banking } from './banking.js';
+import { parkBridge } from './park.js';
 
 const steel = 0x474f54, silver = 0xb7bec0, ivory = 0xefece0, iron = 0x212930;
 
@@ -28,6 +31,7 @@ function structure(group, cube, material, draw) {
     add(color);
   }
   draw({ group, box, beam });
+  if (!parts.length) return;
   const tint = new THREE.Color(), mesh = new THREE.InstancedMesh(cube, material, parts.length);
   parts.forEach(({ color, matrix }, i) => {
     mesh.setMatrixAt(i, matrix);
@@ -583,47 +587,6 @@ function stadiumLights({ box, beam }) {
   }
 }
 
-// The old oval spans the approach to the chicane. Keep both piers beyond the catch fences.
-function banking({ box, beam, ground }) {
-  const concrete = 0xb5aea0, edge = 0x8e897f;
-  // Keep the bank angle across the full width. The deck, rails, and piers follow the same arc.
-  const bend = z => (z / 56) ** 2;
-  for (let i = 0; i < 16; i++) {
-    const z = -52.5 + 7 * i;
-    const dx = bend(z + 3.5) - bend(z - 3.5);
-    const yaw = Math.atan2(dx, 7), span = Math.hypot(dx, 7) + .032;
-    function member(color, x, y, width, height, tilt = 0) {
-      box(color, [bend(z) + x * Math.cos(yaw), y, z - x * Math.sin(yaw)], [width, height, span], [0, yaw, tilt]);
-    }
-    member(concrete, 0, 8.72, 13.16, .75, -.31);
-    for (const side of [-1, 1]) {
-      const x = 6.15 * side, y = 8.72 - x * .32;
-      member(edge, x, y - .63, .57, 1.21);
-      member(concrete, x, y + .4, .54, .67);
-      for (const h of [.85, 1.16]) member(steel, x, y + h, .14, .12);
-    }
-    for (let rib = -2; rib <= 2; rib++) member(0x736f67, rib * 2, 8.05 - rib * .64, .46, .96);
-    if (i) box(edge, [bend(z - 3.5), 8.32, z - 3.5], [13.09, .099, .11], [0, yaw, -.31]);
-  }
-  for (const side of [-1, 1]) {
-    const x = 6.15 * side, y = 8.72 - x * .32;
-    for (let z = -55; z <= 55; z += 2.5) box(steel, [bend(z) + x, y + .89, z], [.12, .84, .15]);
-    for (const d of [19, 31, 43, 55]) {
-      const z = d * side, offset = bend(z);
-      box(concrete, [offset, 7.93, z], [12.8, 1, 1.34], [0, 0, -.31]);
-      for (const column of [-4.86, 4.86]) {
-        const top = 7.88 - column * .32, center = column + offset;
-        const grade = ground(center, z);
-        box(edge, [center, (top + grade) / 2, z], [1.12, top - grade, 1.17]);
-        box(concrete, [center, grade, z], [1.84, 1.6, 1.97]);
-        box(edge, [center, grade + .77, z], [1.54, .22, 1.67]);
-        const inner = column * .53;
-        beam(concrete, [center, top - 2.3, z], [inner + offset, 7.75 - inner * .32, z], .68);
-      }
-    }
-  }
-}
-
 function radar({ group, box, beam }) {
   const red = 0xca452d;
   box(0x8d908d, [0, .02, 0], [8.5, 4.1, 8.5]);
@@ -677,7 +640,7 @@ function radar({ group, box, beam }) {
   group.add(dome);
 }
 
-export function buildLandmarks({ scene, trackId, land }) {
+export function buildLandmarks({ scene, trackId, land, surfaces }) {
   const cube = new THREE.BoxGeometry();
   const material = new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (ctx, w, h) => {
     const random = randomSequence(273);
@@ -715,14 +678,16 @@ export function buildLandmarks({ scene, trackId, land }) {
     site(693, -70, null, parts => balloon(parts, 50, ['#c94229', '#df5b32', '#932b28']));
   } else if (trackId === 'michigan') {
     prepareMichiganEvent(land, clearings);
+    buildSpeedway({ scene, land }, clearings);
     for (const k of [60, 108, 169, 222, 291, 449]) site(k, -28, [6, 4], stadiumLights);
   } else if (trackId === 'spa') {
     site(72, 30, [12, 9], parts => lodge(parts, 0xe9dcc5, 0x53565b, 17), -.24);
     site(359, 32, [11, 8], parts => lodge(parts, 0xc68d70, 0x4e545b, 12), .56);
     site(845, 26, [11, 8], parts => lodge(parts, 0xd9d5c8, 0xaf4536, 15), -.35);
   } else if (trackId === 'monza') {
-    site(510, 0, [8, 57], banking, -.13);
+    site(510, 0, [9, 57], parts => banking(parts, surfaces.masonry), -.13);
   } else if (trackId === 'donington') {
     site(426, 35, [8, 9], radar);
+    site(634, 29, [23, 23], parts => parkBridge(parts, surfaces.masonry), 1.87);
   }
 }

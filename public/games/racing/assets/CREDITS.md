@@ -25,6 +25,7 @@ The reflection maps use the full panoramas. The renderer restores their light le
 | `field.webp` | Color, occlusion, and elevation from [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) by Rob Tuytel |
 | `concrete.webp` | Height, roughness, and color from [Concrete Wall 009](https://polyhaven.com/a/concrete_wall_009) by Charlotte Baglioni |
 | `stone.webp` | [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) |
+| `sandstone.webp` | [Worn Rock Natural 01](https://polyhaven.com/a/worn_rock_natural_01) by Dimitrios Savva and Rob Tuytel |
 | `plants.js` | Branches from [Jacaranda Tree](https://polyhaven.com/a/jacaranda_tree) and [Tree Small 02](https://polyhaven.com/a/tree_small_02) by Rico Cilliers |
 | `plants.js` | [Fir Tree 01](https://polyhaven.com/a/fir_tree_01) and [Pine Tree 01](https://polyhaven.com/a/pine_tree_01) by Rob Tuytel and Rico Cilliers |
 | Oak and maple bark | [Jolcham Oak Bark 01](https://polyhaven.com/a/jolcham_oak_bark_01) and [Trident Maple Bark](https://polyhaven.com/a/trident_maple_bark) by Charlotte Baglioni |
@@ -63,6 +64,7 @@ Simulation and Damp track use estimated wheel angles and a progressive steering 
 The original steering settings remain available in Original mode.
 
 GPT Image made the vehicle previews from the supplied Berkeley car photos.
+It made the weathered concrete in `banking.webp` for the old Monza circuit.
 It also made the tool panels in `tool-board.webp` and the twig textures in the `*-sprays.webp` files.
 The surface detail in `paint.webp` comes from a GPT Image texture. The curb shader uses it for paint loss and relief.
 The helmet contains a 3D model with a texture of a fictional adult driver from GPT Image.
