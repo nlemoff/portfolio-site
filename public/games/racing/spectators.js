@@ -263,12 +263,12 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
     const color = new THREE.Color(mirror * (index + 1), paint, model.phone ? .24 : 1);
     group.instances.push({ ...placement, color });
   }
-  function person(base, x, y, z, yaw, model, shirt, highVisibility = false) {
+  function person(base, x, y, z, yaw, model, { uniform, highVisibility, palette = shirts } = {}) {
     const height = model.height * (.953 + .085 * random());
     const width = height * (.91 + .1 * random());
     const color = new THREE.Color(.0001, 0, 0);
-    if (shirt !== undefined || random() < .86) {
-      color.setHex(shirt ?? shirts[Math.floor(random() * shirts.length)]);
+    if (uniform !== undefined || random() < .86) {
+      color.setHex(uniform ?? palette[Math.floor(random() * palette.length)]);
       color.multiplyScalar((.63 + .32 * random()) / model.shirt);
     }
     if (highVisibility) color.b *= -1;
@@ -281,7 +281,7 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
     matrix.setPosition(x + offset.x, y, z + offset.z).premultiply(base);
     const center = new THREE.Vector3(x, y + .5 * height, z).applyMatrix4(base);
     const bounds = new THREE.Sphere(center, .7 * height);
-    const placement = { matrix, color, height, bounds, worker: shirt !== undefined };
+    const placement = { matrix, color, height, bounds, worker: uniform !== undefined };
     groups.get(model).push(placement);
     if (placement.worker) {
       if (!highVisibility) shadows.push({ slot: crewScans.indexOf(model.id), matrix, mirror });
@@ -301,15 +301,16 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
     const bounds = new THREE.Sphere(center, .49);
     seats.push({ matrix, color: paint.multiplyScalar(occupied ? .46 : .89), height: .85, bounds });
   }
-  function stand(group, sections) {
+  function stand(group, sections, { rows = 12, shirts: palette } = {}) {
     group.updateMatrixWorld();
+    const clothing = { palette };
     const count = 16, spacing = 10.34 / count;
     for (let section = 0; section < sections; section++) {
       const middle = (section - (sections - 1) / 2) * 12;
       const attendance = .67 + .26 * random();
-      for (let row = 0; row < 12; row++) {
+      for (let row = 0; row < rows; row++) {
         const floor = 1.285 + row * .46, back = -.785 - row * 1.01;
-        let up = random() < (row === 11 ? .87 : .24);
+        let up = random() < (row === rows - 1 ? .87 : .24);
         const block = .91 + .18 * random();
         for (let i = 0; i < count; i++) {
           if (i % 4 === 0 && random() < .47) up = random() < .37;
@@ -320,13 +321,19 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
           const pose = choose(up ? standing : seated, .673, x, back);
           const turn = (random() - .5) * (up ? .7 : .26) - middle * .003;
           const depth = back + (up ? .393 + random() * .067 : 0);
-          person(group.matrixWorld, x + .035 * (random() - .5), floor, depth, turn, pose);
+          person(group.matrixWorld, x + .035 * (random() - .5), floor, depth, turn, pose, clothing);
         }
       }
     }
   }
   function table(base, x, z) {
     person(base, x, 0, z, (random() - .5) * .3, choose(seated, .63, x, z));
+  }
+  function bank(group) {
+    group.updateMatrixWorld();
+    for (const [x, y, z] of group.userData.places) {
+      person(group.matrixWorld, x, y, z, .25 + (random() - .5) * .79, choose(standing, .86, x, z));
+    }
   }
   function terrace(base, x, y, z, row) {
     for (let i = -3; i <= 3; i++) {
@@ -345,7 +352,7 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
       const suit = i % 3 ? 0x233652 : 0xdaa534;
       // Allow room for a raised arm on the apron. Keep the narrower poses at the workbenches.
       const pose = choose(candidates, z > 3 ? .86 : .68, x, z);
-      person(group.matrixWorld, x, .07, z, yaw, pose, suit);
+      person(group.matrixWorld, x, .07, z, yaw, pose, { uniform: suit });
     };
     place(50.26, 2.4, 3.59, 0);
     place(6.08, 2.21, 3.03, 0);
@@ -366,7 +373,7 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
     group.updateMatrixWorld();
     const at = (offset, z, yaw, shirt) => {
       const u = x + offset * side;
-      person(group.matrixWorld, u, .04, z, yaw * side, choose(crew, .86, u, z), shirt);
+      person(group.matrixWorld, u, .04, z, yaw * side, choose(crew, .86, u, z), { uniform: shirt });
     };
     at(-1.14, -.99, 3.62, 0x233652);
     at(.55, -3.49, 1.18, 0xdaa534);
@@ -377,7 +384,7 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
     // A marshal needs full cover at the waist and knees.
     const suits = crew.filter(model => model.mount.ear && model.width < .72);
     const model = suits[Math.floor(random() * suits.length)];
-    person(group.matrixWorld, x, y, z, yaw, model, side < 0 ? 0xee5717 : 0xf36418, true);
+    person(group.matrixWorld, x, y, z, yaw, model, { uniform: side < 0 ? 0xee5717 : 0xf36418, highVisibility: true });
   }
   // The workers stand on open ground. Keep their shadows when the mesh detail changes.
   function addPeople(instances, levels, thresholds) {
@@ -417,5 +424,5 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
       addPeople(instances, levels, [275]);
     }
   }
-  return { stand, table, terrace, pit, service, marshal, finish, carPosition };
+  return { stand, table, bank, terrace, pit, service, marshal, finish, carPosition };
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { batchParts, canvasTex, randomSequence } from './graphics.js';
+import { batchParts, canvasTex, fixedParts, randomSequence } from './graphics.js';
 import { splitSpoke } from './spokes.js';
 
 const turn = 2 * Math.PI;
@@ -125,37 +125,24 @@ function lathe(profile, segments) {
   return new THREE.LatheGeometry(points, segments).rotateX(Math.PI / 2);
 }
 
+function mapFinish(name, geometry) {
+  const [x, y, width] = finishes[name];
+  const { position, normal, uv } = geometry.attributes;
+  const artwork = width > 1 || name === 'dial';
+  for (let i = 0; i < uv.count; i++) {
+    // Keep the grain at the same scale on a small bolt and a full panel.
+    const a = Math.abs(normal.getX(i)) > .5 ? position.getZ(i) : position.getX(i);
+    const b = Math.abs(normal.getY(i)) > .5 ? position.getZ(i) : position.getY(i);
+    const u = artwork ? uv.getX(i) : .5 + .32 * a;
+    const v = artwork ? uv.getY(i) : .5 + .32 * b;
+    uv.setXY(i, (x + .09 + u * (width - .18)) / 8, (2 - y + .09 + v * .82) / 3);
+  }
+}
+
 function assembly(material) {
-  const parts = new THREE.Group();
-  const up = new THREE.Vector3(0, 1, 0);
-  function mount(geometry, center) {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(...center);
-    parts.add(mesh);
-    return mesh;
-  }
-  function part(name, geometry, center) {
-    const [x, y, width] = finishes[name];
-    const { position, normal, uv } = geometry.attributes;
-    const artwork = width > 1 || name === 'dial';
-    for (let i = 0; i < uv.count; i++) {
-      // Keep the grain at the same scale on a small bolt and a full panel.
-      const a = Math.abs(normal.getX(i)) > .5 ? position.getZ(i) : position.getX(i);
-      const b = Math.abs(normal.getY(i)) > .5 ? position.getZ(i) : position.getY(i);
-      const u = artwork ? uv.getX(i) : .5 + .32 * a;
-      const v = artwork ? uv.getY(i) : .5 + .32 * b;
-      uv.setXY(i, (x + .09 + u * (width - .18)) / 8, (2 - y + .09 + v * .82) / 3);
-    }
-    return mount(geometry, center);
-  }
+  const { parts, mount, part, box: flatBox, rod } = fixedParts(material, mapFinish);
   function box(name, size, center, bend = 0) {
-    return part(name, bend ? foldedPanel(size, bend) : new THREE.BoxGeometry(...size), center);
-  }
-  function rod(name, r, start, end, segments = 12) {
-    const a = new THREE.Vector3(...start), b = new THREE.Vector3(...end);
-    const geometry = new THREE.CylinderGeometry(r, r, a.distanceTo(b), segments);
-    const mesh = part(name, geometry, a.clone().lerp(b, .5).toArray());
-    mesh.quaternion.setFromUnitVectors(up, b.sub(a).normalize());
+    return bend ? part(name, foldedPanel(size, bend), center) : flatBox(name, size, center);
   }
   function tube(name, radius, points, segments) {
     const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));

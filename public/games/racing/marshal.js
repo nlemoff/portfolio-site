@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { batchParts, canvasTex, randomSequence } from './graphics.js';
+import { batchParts, canvasTex, fixedParts, randomSequence } from './graphics.js';
 
 // Each pair sets a centerline sample and the side of the road. Positive offsets go left.
 const locations = {
@@ -9,11 +9,35 @@ const locations = {
   donington: [[112, 1], [412, -1], [829, 1]],
 };
 
+// Approximate post locations from the FIA circuit maps and the Donington marshal guide.
+// The first value is the distance in survey meters from the finish line.
+const mappedSites = {
+  spa: [
+    [486, 1], [860, 1], [1510, -1], [1970, -1],
+    [2686, -1], [3130, 1], [3550, -1], [3970, -1], [4515, -1], [4760, -1],
+    [5540, 1], [6276, -1],
+  ],
+  monza: [
+    [813, -1], [1356, 1], [1602, 1],
+    [2034, 1], [2424, -1], [2983, -1], [3377, -1],
+    [4008, 1], [4584, -1], [4918, -1], [5406, 1],
+  ],
+  donington: [
+    [480, 1], [820, 1],
+    [1210, 1], [1560, -1], [1870, 1], [2290, 1], [2510, 1],
+    [2992, 1], [3334, 1], [3860, -1],
+  ],
+};
+
 function sites(trackId, land) {
-  return (locations[trackId] ?? []).map(([k, side]) => {
+  const track = land.track;
+  const positions = track?.pit ? mappedSites[trackId] : locations[trackId];
+  const approach = track?.pit ? Math.round(24 / track.ds) : 12;
+  return (positions ?? []).map(([position, side]) => {
+    const k = track?.pit ? Math.round(position * track.scale / track.ds) : position;
     const p = land.at(k, side * (land.wallAt(k, side) + 4));
     // Face a car about 24 meters before the post. Keep the front pillars clear of the driver's view.
-    const eye = land.at(k - 12, 0);
+    const eye = land.at(k - approach, 0);
     return { ...p, side, yaw: Math.atan2(eye.x - p.x, p.y - eye.y) };
   });
 }
@@ -178,36 +202,23 @@ const sides = [-1, 1];
 const halfWidth = 1.26, halfDepth = .85;
 const pitch = -Math.atan(.1);
 
+function mapFinish(name, geometry, front) {
+  const { uv, normal, position } = geometry.attributes;
+  const cloth = flagColors.includes(name);
+  for (let i = 0; i < uv.count; i++) {
+    const [x, y, width] = finishes[front && normal.getZ(i) === 1 ? front : name];
+    // Use the same grain scale on the roof and on a thin rail. Leave a border around the artwork.
+    const label = width > 1 || cloth;
+    const a = Math.abs(normal.getX(i)) > .5 ? position.getZ(i) : position.getX(i);
+    const b = Math.abs(normal.getY(i)) > .5 ? position.getZ(i) : position.getY(i);
+    const u = label ? .1 + uv.getX(i) * (width - .2) : .5 + .17 * a;
+    const v = label ? .1 + .8 * uv.getY(i) : .5 + .17 * b;
+    uv.setXY(i, (x + u) / 8, (3 - y + v) / 4);
+  }
+}
+
 function shelterParts(material) {
-  const parts = new THREE.Group();
-  const up = new THREE.Vector3(0, 1, 0);
-  function part(name, geometry, center, front) {
-    const { uv, normal, position } = geometry.attributes;
-    const cloth = flagColors.includes(name);
-    for (let i = 0; i < uv.count; i++) {
-      const [x, y, width] = finishes[front && normal.getZ(i) === 1 ? front : name];
-      // Use the same grain scale on the roof and on a thin rail. Leave a border around the artwork.
-      const label = width > 1 || cloth;
-      const a = Math.abs(normal.getX(i)) > .5 ? position.getZ(i) : position.getX(i);
-      const b = Math.abs(normal.getY(i)) > .5 ? position.getZ(i) : position.getY(i);
-      const u = label ? .1 + uv.getX(i) * (width - .2) : .5 + .17 * a;
-      const v = label ? .1 + .8 * uv.getY(i) : .5 + .17 * b;
-      uv.setXY(i, (x + u) / 8, (3 - y + v) / 4);
-    }
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(...center);
-    parts.add(mesh);
-    return mesh;
-  }
-  function box(name, size, center, front) {
-    return part(name, new THREE.BoxGeometry(...size), center, front);
-  }
-  function rod(name, radius, start, end, segments = 12) {
-    const a = new THREE.Vector3(...start), b = new THREE.Vector3(...end);
-    const cylinder = new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), segments);
-    const mesh = part(name, cylinder, a.clone().lerp(b, .5).toArray());
-    mesh.quaternion.setFromUnitVectors(up, b.sub(a).normalize());
-  }
+  const { parts, part, box, rod } = fixedParts(material, mapFinish);
   function tube(name, radius, points, count) {
     const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
     part(name, new THREE.TubeGeometry(path, count, radius, radius < .01 ? 6 : 10), [0, 0, 0]);
@@ -411,7 +422,7 @@ function shelter(material) {
   source.computeBoundingSphere();
   const { position, normal, uv } = source.attributes;
   function levels(sector) {
-    // Only the plate in the bottom row changes. All three posts share the other buffers.
+    // Only the plate in the bottom row changes. All sectors share the other buffers.
     const coords = uv.clone();
     for (let i = 0; i < coords.count; i++) {
       if (coords.getY(i) < .25) coords.setX(i, coords.getX(i) + (sector - 1) / 4);
@@ -434,15 +445,19 @@ export function buildMarshalPosts({ trackId, track, land, scenery }, spectators,
   const posts = sites(trackId, land);
   if (!posts.length) return;
   const model = shelter(shelterMaterial(style));
+  const sectors = [[], [], []];
   for (const { x, y, h, yaw, side, k } of posts) {
-    const sector = 1 + track.sectors.filter(s => k * track.ds >= s).length;
+    const sector = track.sectors.filter(s => k * track.ds >= s).length;
     const group = new THREE.Group();
     group.position.set(x, h + .91, -y);
     group.rotation.y = yaw;
     group.updateMatrixWorld();
     const matrix = group.matrixWorld;
     const bounds = model.bounds.clone().applyMatrix4(matrix);
-    scenery.add([{ matrix, bounds, height: 3.5, color: new THREE.Color() }], model.levels(sector), [160, 60]);
+    sectors[sector].push({ matrix, bounds, height: 3.5, color: new THREE.Color() });
     spectators.marshal(group, -.14, 0, .04, -.27 * side, side);
+  }
+  for (const [i, instances] of sectors.entries()) {
+    if (instances.length) scenery.add(instances, model.levels(i + 1), [160, 60]);
   }
 }

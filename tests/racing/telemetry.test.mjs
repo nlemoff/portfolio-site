@@ -76,6 +76,19 @@ test('A motion sample retains separate tire loads, lockup, surface, and reverse 
   assert.equal(ghost.d.length, 6);
 });
 
+test('A small tread overlap does not change the recorded surface for the entire tire', () => {
+  const a = state(0);
+  a.off = [.1, .9, 0, .5];
+  a.kerb = [0, .1, .6, .5];
+  const recording = lapRecorder();
+  recording.sample(a, a, 0, .004);
+  const ghost = recording.finish(a, a, .05, .004, .05);
+  const restored = state(0);
+  readMotion(ghost)(restored, 0, .5);
+  assert.deepEqual(restored.off, [0, 1, 0, 1]);
+  assert.deepEqual(restored.kerb, [0, 0, 1, 0]);
+});
+
 test('A missing or damaged motion track leaves the position trace available', () => {
   const d = [1, 0, 0, 2, 0, 0];
   for (const motion of [undefined, null, '', 'broken', '!'.repeat(76), 'A'.repeat(76)]) {
@@ -118,6 +131,21 @@ test('Distance samples interpolate pedals and speed at the actual crossing', () 
     assert.ok(Math.abs(trace.spd[i] - 90) < 1e-9);
     assert.ok(Math.abs(trace.thr[i] - .3) < 1e-9);
   }
+});
+
+test('Driving forward after a reverse crossing leaves the rest of the lap unrecorded', () => {
+  const trace = { k: 0, t: Array(488).fill(-1), spd: [], thr: [], brk: [] };
+  const a = state(0);
+  const step = (from, to, time) => recordDistance(trace, from, to, time, .004, a, a, 4, 1945);
+  step(-.01, .01, .002);
+  step(.01, 1944.99, .6);
+  step(1944.98, 1944.99, .93);
+  step(1944.99, .01, .94);
+  assert.equal(trace.k, 1);
+  assert.equal(trace.t[25], -1);
+  step(3.99, 4.01, 2.002);
+  assert.equal(trace.k, 2);
+  assert.ok(Math.abs(trace.t[1] - 2) < 1e-9);
 });
 
 test('The review and live delta reach the finish time on a short final interval', () => {

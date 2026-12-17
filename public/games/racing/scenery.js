@@ -1,15 +1,9 @@
 import * as THREE from 'three';
+import { meshBytes } from './geometry.js';
 
 // Each scan has a local origin at its base. All distances use the same origin and scale.
 export function readMesh({ data, count }) {
-  let bytes;
-  if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(data);
-  else {
-    const binary = atob(data);
-    bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  }
-  const { buffer } = bytes;
+  const { buffer } = meshBytes(data);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(new Int16Array(buffer, 0, count * 3), 3, true));
   geometry.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(buffer, count * 6, count * 2), 2, true));
@@ -120,22 +114,38 @@ function wallVolume(group, width, bottom, top, z) {
       if (plane.distanceToPoint(center) < 0) plane.negate();
     }
   }
-  function hides({ center, radius }, margin = 0) {
-    radius += margin;
+  function beyond(center, radius) {
     if (back.distanceToPoint(center) <= radius) return false;
     for (const plane of planes) if (plane.distanceToPoint(center) <= radius) return false;
     return true;
   }
-  return { update, hides, bounds, back };
+  function hides({ center, radius }, margin = 0) {
+    return beyond(center, radius + margin);
+  }
+  function overlaps({ center, radius }) {
+    return beyond(center, -radius);
+  }
+  return { update, hides, overlaps, bounds, back };
 }
 
 // Choose detail by projected size. The road mirror and the six paint reflections have
 // separate frustums and pixel densities. A light can also see objects behind the driver.
 export function createScenery(scene, mainCamera, terrain, photoActive) {
-  const groups = [], walls = [];
+  const groups = [], walls = [], regions = new Map();
   let garage;
   const transform = new THREE.Matrix4(), frustum = new THREE.Frustum();
   const eye = new THREE.Vector3(), direction = new THREE.Vector3();
+  // The instances stay in their original draw order. Each cell can reject many tests at once.
+  function cellFor({ bounds }) {
+    const key = `${Math.floor(bounds.center.x / 64)},${Math.floor(bounds.center.z / 64)}`;
+    let cell = regions.get(key);
+    if (!cell) {
+      cell = { bounds: new THREE.Sphere(), visible: true, shadow: false, inside: false, checkWalls: false };
+      regions.set(key, cell);
+    }
+    cell.bounds.union(bounds);
+    return cell;
+  }
   function add(instances, levels, thresholds = [], transition = 0) {
     if (!instances.length) return;
     if (thresholds.length !== levels.length - 1) throw new Error('Each change in mesh detail needs a size in pixels.');
@@ -143,7 +153,15 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
     const casts = levels.map(parts => parts.some(part => part.castShadow));
     // Only the middle level can cast shadows from outside the camera view.
     const shadow = casts[1] ? batch(scene, levels[1].filter(part => part.castShadow), instances, 'shadow') : null;
-    groups.push({ instances, batches, thresholds, casts, shadow, transition });
+    const cells = instances.map(cellFor);
+    // A cache entry applies to one fixed sphere. Only the main camera uses this cache.
+    const clearAt = terrain ? new Float64Array(instances.length * 3).fill(-Infinity) : null;
+    // Seats and spectators often occupy one cell for many consecutive instances.
+    const runEnd = new Uint32Array(instances.length);
+    for (let i = cells.length - 1; i >= 0; i--) {
+      runEnd[i] = cells[i] === cells[i + 1] ? runEnd[i + 1] : i;
+    }
+    groups.push({ runEnd, clearAt, instances, batches, thresholds, casts, shadow, transition, cells });
   }
   function addWall(group, width, bottom, top, z, facade) {
     walls.push(wallVolume(group, width, bottom, top, z));
@@ -156,7 +174,17 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
     for (const wall of walls) if (wall.hides(bounds)) return true;
     return false;
   }
-  function select(camera, height, shadows) {
+  function contains(frustum, bounds) {
+    for (const plane of frustum.planes) if (plane.distanceToPoint(bounds.center) < bounds.radius) return false;
+    return true;
+  }
+  const lightDirection = new THREE.Vector3(), shadowPlanes = [];
+  function castsIntoView({ center, radius }) {
+    // Allow one meter for branch motion, the receiver bias, and the shadow filter.
+    for (const plane of shadowPlanes) if (plane.distanceToPoint(center) < -radius - 1) return false;
+    return true;
+  }
+  function select(camera, height, shadows, localSun) {
     eye.setFromMatrixPosition(camera.matrixWorld);
     direction.setFromMatrixColumn(camera.matrixWorld, 2).negate();
     transform.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -169,27 +197,52 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
       (1 + Math.abs(projection[9])) / projection[5]);
     const main = camera === mainCamera && camera.isPerspectiveCamera;
     const driving = main && nearRadius < 1 && !photoActive?.();
+    shadowPlanes.length = 0;
+    if (driving && localSun) {
+      lightDirection.subVectors(localSun.position, localSun.target.position);
+      // Beyond these planes a shadow ray can only travel farther outside the view.
+      for (const plane of frustum.planes) {
+        if (plane.normal.dot(lightDirection) >= 0) shadowPlanes.push(plane);
+      }
+    }
     const hills = main && terrain?.aboveGround(eye, nearRadius + .1);
     // The near plane must stay outside the full depth of the garage.
     const checkGarage = driving && garage && frustum.intersectsSphere(garage.bounds) &&
       Math.abs(garage.back.distanceToPoint(eye)) > garage.clearance + nearRadius;
     if (checkGarage) garage.update(eye);
-    for (const { instances, batches, thresholds, casts, shadow, transition } of groups) {
+    for (const cell of regions.values()) {
+      cell.visible = frustum.intersectsSphere(cell.bounds) && !blocked(cell.bounds);
+      cell.inside = cell.visible && contains(frustum, cell.bounds);
+      cell.checkWalls = false;
+      if (cell.visible) for (const wall of walls) {
+        if (!wall.overlaps(cell.bounds)) continue;
+        cell.checkWalls = true;
+        break;
+      }
+      cell.shadow = shadows && shadows.intersectsSphere(cell.bounds);
+    }
+    for (const { runEnd, clearAt, instances, batches, thresholds, casts, shadow, transition, cells } of groups) {
       for (let i = 0; i < instances.length; i++) {
+        const cell = cells[i];
+        if (!cell.visible && !cell.shadow) {
+          i = runEnd[i];
+          continue;
+        }
         const { bounds, height: size } = instances[i];
         const point = bounds.center;
-        if (!frustum.intersectsSphere(bounds) || blocked(bounds)) {
-          if (shadow && shadows?.intersectsSphere(bounds)) shadow.place(i);
+        if (!cell.visible || (!cell.inside && !frustum.intersectsSphere(bounds)) ||
+            (cell.checkWalls && blocked(bounds))) {
+          if (shadow && cell.shadow && shadows.intersectsSphere(bounds) && castsIntoView(bounds)) shadow.place(i);
           continue;
         }
         const depth = (point.x - eye.x) * direction.x + (point.y - eye.y) * direction.y + (point.z - eye.z) * direction.z;
         const pixels = size * focalLength / Math.max(.1, depth);
         let level = 0;
         while (level < thresholds.length && pixels < thresholds[level]) level++;
-        const inShadowMap = casts[level] && shadows?.intersectsSphere(bounds);
+        const inShadowMap = casts[level] && cell.shadow && shadows.intersectsSphere(bounds);
         if (depth > 125 && !inShadowMap) {
           if (checkGarage && garage.hides(bounds, .3)) continue;
-          if (hills && terrain.hides(eye, bounds, driving)) continue;
+          if (hills && terrain.hides(eye, bounds, driving, clearAt, 3 * i)) continue;
         }
         // Overlap adjacent meshes only in the main view. Only one mesh casts the shadow.
         let weight = 1;
@@ -209,7 +262,7 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
       shadow?.finish();
     }
   }
-  function install(sun, grass) {
+  function install(sun, grass, updateFlags, sharedShadows) {
     const previous = scene.onBeforeRender;
     scene.onBeforeRender = (renderer, world, camera) => {
       const target = renderer.getRenderTarget();
@@ -223,8 +276,11 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
         sun.shadow.updateMatrices(sun);
         shadows = sun.shadow.getFrustum();
       }
-      select(camera, height, shadows);
+      // The grid reuses shadows between frames. The mirror and paint cameras need other angles.
+      const localSun = shadows && renderer.shadowMap?.autoUpdate && !sharedShadows?.() ? sun : null;
+      select(camera, height, shadows, localSun);
       grass?.select(eye, frustum);
+      updateFlags?.(frustum);
     };
   }
   return { add, addWall, install, eye: mainCamera.position };

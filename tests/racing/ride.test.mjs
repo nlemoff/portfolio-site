@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Group, Vector3 } from '../../public/games/vendor/three.module.min.js';
-import { createLivePose, createRide } from '../../public/games/racing/ride.js';
+import { createLivePose, createRide, sampleWheel } from '../../public/games/racing/ride.js';
 
 test('An uneven display interval keeps the chassis and wheels together between physics steps', () => {
   const step = 1 / 240;
@@ -121,4 +121,54 @@ test('Pause holds the suspension and a small replay seek discards the preceding 
   assert.deepEqual(brake(.02, 1), pose);
   ride.reset();
   assert.deepEqual(brake(.03, 0), flatRoad().brake(.03, 0));
+});
+
+test('The suspension follows the cross slope on the inside of a hairpin', () => {
+  const track = { N: 2, X: [0, 2], Y: [0, 0], TX: [1, 1], TY: [0, 0], H: [0, -.12], kerb: [0, 0] };
+  const circuit = {
+    scene: { getObjectByName: () => null }, track, trackH: s => -.06 * s,
+    halfWidth: 4, kerbWidth: 1, crossSlope: { '-1': [-.06, .06] },
+  };
+  function reference(x, d) {
+    const wheel = {};
+    sampleWheel(wheel, circuit, { i0: 0, s: x, d, t: x / 2 }, x, d);
+    return wheel.asphalt;
+  }
+  // The right edge stays level while the centerline descends by 12 cm.
+  assert.ok(Math.abs(reference(0, -5) - reference(2, -5)) < 1e-9);
+  assert.ok(Math.abs(reference(0, -4) - reference(2, -4) - .12) < 1e-9);
+  assert.ok(Math.abs(reference(0, 5) - reference(2, 5) - .12) < 1e-9);
+});
+
+test('The floor lift on a bank keeps the wing inside the car footprint', () => {
+  const grade = .2;
+  const circuit = {
+    halfWidth: 4, project: (x, y) => ({ s: x - y, d: 0 }),
+    trackH: s => grade * s + (s > 2 ? .18 : 0),
+  };
+  const car = { x: 0, y: 0, psi: 0, vx: 10, vy: 0, r: 0, idx: 0, d: 4 };
+  const g = new Group(), body = new Group();
+  g.add(body);
+  g.position.y = .02;
+  g.rotation.set(-Math.atan(grade), 0, Math.atan(grade), 'YZX');
+  const wheels = [vehicle.a, vehicle.a, -vehicle.b, -vehicle.b].map((x, i) => {
+    const z = (i % 2 - .5) * vehicle.tw;
+    const height = circuit.trackH(x + z) + .02;
+    const steer = new Group();
+    steer.position.y = vehicle.rw;
+    return { x, z, height, asphalt: height, deflection: 0, steer };
+  });
+  const ride = createRide(vehicle);
+  ride.update({ g, body, wheels }, car, circuit, 0);
+  const center = body.getWorldPosition(new Vector3());
+  assert.ok(center.y > .14);
+  assert.ok(Math.hypot(center.x, center.z) < 1e-9);
+
+  g.rotation.set(0, 0, 0);
+  body.position.y = 0;
+  circuit.trackH = () => 0;
+  for (const wheel of wheels) wheel.height = wheel.asphalt = .02;
+  ride.reset();
+  ride.update({ g, body, wheels }, car, circuit, 1);
+  assert.equal(Math.hypot(body.position.x, body.position.z), 0);
 });

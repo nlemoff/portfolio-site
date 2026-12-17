@@ -170,12 +170,12 @@ function createWaterSpray(group, noise) {
       const wheel = model.wheels[i];
       const vx = car.vx + car.r * wheel.z, vy = car.vy + car.r * wheel.x;
       const speed = Math.hypot(vx, vy);
-      if (car.off[i] || wheel.load <= 0 || speed <= 5) {
+      if (car.off[i] >= 1 || wheel.load <= 0 || speed <= 5) {
         emitted[i] = 0;
         continue;
       }
       const intensity = Math.min(1, (speed - 5) / 28) * Math.sqrt(Math.min(1, wheel.load / 1100));
-      const frequency = maxRate * intensity;
+      const frequency = maxRate * intensity * (1 - car.off[i]);
       const angle = wheel.steer.rotation.y, cs = Math.cos(angle), sn = Math.sin(angle);
       const direction = vx * cs + vy * sn < 0 ? -1 : 1;
       emitted[i] += frequency * Math.min(dt, lifetime);
@@ -255,8 +255,10 @@ export function createSpray(group) {
 
   // Slip at the force peak leaves a mark. Sustained sliding beyond that point also produces smoke.
   function tire(i, car, wheel, speed, dt) {
-    const off = car.off[i];
-    const slide = off ? 1 : THREE.MathUtils.smoothstep(car.slip[i], 1.22, 3.6);
+    const grass = car.off[i];
+    const smoke = (1 - grass) * THREE.MathUtils.smoothstep(car.slip[i], 1.22, 3.6);
+    const off = grass > smoke;
+    const slide = off ? grass : smoke;
     if (!slide || speed <= 4 || wheel.load <= 0) {
       emitted[i] = 0;
       return;

@@ -11,6 +11,7 @@ export function lampPositions({ track: t, trackId, wallAt, land }) {
   const row = lightingRows[trackId];
   const lights = [];
   function place(k, side) {
+    if (t.pit?.side === side && (k >= t.pit.start || k <= t.pit.end)) return;
     // The base would extend over the retaining wall at this sample.
     if (trackId === 'michigan' && k === 297) return;
     const s = k * t.ds;
@@ -34,8 +35,9 @@ export function lampPositions({ track: t, trackId, wallAt, land }) {
     return { x, y: ground + 16.5, z, ground, aimX: t.X[k], aimY: t.H[k] + .02, aimZ: -t.Y[k], s, k, side };
   }
 
-  for (let i = 0; i < row.count; i++) {
-    const sample = Math.round(row.start + i * t.N / row.count);
+  const count = t.pit ? Math.ceil(t.L / 22) : row.count;
+  for (let i = 0; i < count; i++) {
+    const sample = Math.round(row.start + i * t.N / count);
     const side = i % 2 ? -row.side : row.side;
     for (const shift of [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5]) {
       const k = (sample + shift + t.N) % t.N;

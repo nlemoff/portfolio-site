@@ -11,6 +11,13 @@
 <link rel="stylesheet" href="./review.css">
 <link rel="stylesheet" href="./photo.css">
 <script type="importmap">{"imports":{"three":"/games/vendor/three.module.min.js"}}</script>
+<link rel="modulepreload" href="/games/vendor/three.module.min.js">
+<link rel="modulepreload" href="./assets/plants.js">
+<link rel="modulepreload" href="./assets/visitors.js">
+<link rel="preload" as="fetch" crossorigin href="./assets/visitors.webp">
+<link rel="preload" as="fetch" crossorigin href="./assets/asphalt.webp">
+<link rel="preload" as="fetch" crossorigin href="./assets/asphalt-normal.webp">
+<link rel="preload" as="fetch" crossorigin href="./assets/grass.webp">
 </head>
 <body>
 <canvas id="gl" width="1" height="1"></canvas>
@@ -26,6 +33,10 @@
   <div id="warn" class="chip" style="opacity:0" role="status">Lap invalid</div>
   <div id="map"><canvas id="mapC" width="384" height="384" aria-label="Track map"></canvas></div>
   <div id="dash">
+    <div id="lineCue" class="hidden">
+      <div id="pedalAction"><kbd id="cueKey"></kbd><b id="pedalCue"></b></div>
+      <small id="apexSpeed"></small>
+    </div>
     <svg viewBox="0 0 180 150" fill="none" aria-hidden="true">
       <path id="rpmArc" d="M 31 139.5 A 77 77 0 1 1 149 139.5" pathLength="100"/>
       <path d="M 38 133.7 A 68 68 0 1 1 142 133.7" pathLength="100" stroke-dasharray=".5 1.5"/>
@@ -132,7 +143,12 @@
       <span>Less grip on wet asphalt. Optional light rain.</span>
     </button>
   </div>
-  <p>Each mode keeps separate records and ghosts.</p>
+  <h3 id="layoutLabel">Spa · Monza · Donington</h3>
+  <div class="setup-choices layout-choices" role="group" aria-labelledby="layoutLabel">
+    <button class="btn" data-layout="mapped"><b>Mapped</b><span>Scaled routes with pit lanes</span></button>
+    <button class="btn" data-layout="legacy"><b>Legacy</b><span>Previous tracks and ghosts</span></button>
+  </div>
+  <p>Each layout and handling mode keeps separate records and ghosts.</p>
   <div class="setup-choices rain-choice hidden" id="rainChoice">
     <button class="btn" id="setupRain" aria-describedby="rainInfo">Light rain <b>Off</b></button>
     <span id="rainInfo">Rain adds sound and water on the visor. Grip stays the same.</span>
@@ -161,7 +177,7 @@
     <button class="btn" id="setupAssist">ABS and traction control <b>On</b></button>
     <button class="btn" id="setupAid">Driver aid <b>Off</b></button>
   </div>
-  <p>The driver aid limits steering and pedal inputs from a keyboard or gamepad.</p>
+  <p>The driver aid limits steering and pedal inputs from a keyboard or gamepad. With both settings off, the pedal keys apply pressure gradually and reduce power on grass. Hold Shift for full pedal travel.</p>
   <form method="dialog"><button class="btn go" id="setupDone">Done</button></form>
 </dialog>
 
@@ -199,8 +215,15 @@
     <div><dt>Photo mode</dt><dd><kbd>V</kbd></dd></div>
     <div><dt>Skip 5 seconds</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
   </dl>
-  <div class="guide-key"><span>Accelerate</span><span>Hold speed</span><span>Brake</span></div>
+  <h3>Racing line</h3>
+  <div class="guide-key"><span>Accelerate</span><span>Pedals off</span><span>Brake</span></div>
+  <p>Follow the arrows through the turn. Their color shows what to do now. On yellow, release both pedals and keep steering.</p>
+  <p>The white bar shows where you may need to brake at your current speed. Brake when the arrows turn red. Apex shows the estimated speed at the tightest part of the turn.</p>
+  <p>After a spin, release both pedals. Wait until the car stops sliding. When you see Ease on, use short presses of W without Shift. Steer back toward the track. To back away from a wall, hold S.</p>
+  <p>With assists and the driver aid off, the pedal keys apply pressure gradually. They reduce power on grass. Hold Shift with a pedal key for full throttle or maximum braking.</p>
   <p>Use the pause menu to change assists or turn on the driver aid. Auto adjusts the resolution. Ultra adds live reflections and supports up to 4K.</p>
+  <p>Spa, Monza, and Donington use scaled routes and elevations. A lap through the pits does not count.</p>
+  <p class="map-credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="./assets/CREDITS.md" target="_blank" rel="noopener">Terrain and licenses</a></p>
   <p id="padHint" class="hidden">Use the left stick to steer. Use RT and LT to drive. Select a car with LB and RB. Press X for the line, Y for the camera, and Start to pause.</p>
 </dialog>
 
@@ -232,6 +255,10 @@
       <button class="btn" id="oGraphics" aria-keyshortcuts="U">Graphics <b>Auto</b></button>
       <button class="btn" id="oPhoto" aria-keyshortcuts="V">Photo mode <kbd>V</kbd></button>
       <button class="btn hidden" id="oPad">Wheel setup</button>
+    </div>
+    <div id="lineHelp">
+      <div class="guide-key"><span>Accelerate</span><span>Pedals off</span><span>Brake</span></div>
+      <p>The white bar predicts where to brake. Apex estimates your speed at the tightest point of the turn.</p>
     </div>
   </div>
 </div>
@@ -413,8 +440,12 @@
 <script type="module">
 import * as THREE from 'three';
 import { TRACKS as REAL_TRACKS } from './tracks.js';
+import { mappedTracks, mappedRoute, courseTerrain } from './courses.js';
+import { createPitLane } from './pits.js';
 import { disposeGroup, lightCircuit, loadSurfaces } from './graphics.js';
-import { LOOKS, makeCar, disposeCar, poseVehicle, updateRide, trackVehicle } from './vehicle.js';
+import { LOOKS, assembleCar, makeCar, disposeCar, poseVehicle, updateRide, trackVehicle } from './vehicle.js';
+import { createTrackEdges } from './barriers.js';
+import { envelopes, lineOffsets } from './tables.js';
 import { createLivePose } from './ride.js';
 import { poseDriver, updateDash } from './cockpit.js';
 import { terrainQueries, buildCircuit } from './circuit.js';
@@ -423,10 +454,12 @@ import { createScenery } from './scenery.js';
 import { buildRange } from './range.js';
 import { plantForest } from './forest.js';
 import { plantGrass } from './grass.js';
-import { buildVenue, updateFlags } from './venue.js';
+import { buildVenue } from './venue.js';
+import { updateFlags } from './flags.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildMarkers } from './markers.js';
 import { createGuide } from './guide.js';
+import { buildGuidance } from './guidance.js';
 import { createInstruments } from './instruments.js';
 import { cameraView, createRaceCamera, focusOnCar, raceCameras, replayCameras } from './camera.js';
 import { createDriverMotion } from './driver-motion.js';
@@ -447,7 +480,7 @@ import { planReplay } from './director.js';
 import { copySample, lapRecorder, recordDistance, valueAtDistance } from './telemetry.js';
 import { openReview } from './review.js';
 import { roadProfile, tireLoads, tireSurface } from './road.js';
-import { createDriveline, DELTA_MAX, frontWheelAngle } from './driveline.js';
+import { createDriveline, DELTA_MAX, frontWheelAngle, rollingForce } from './driveline.js';
 
 /* ---------------------------------------------------------------- utilities */
 const $ = id => document.getElementById(id);
@@ -474,7 +507,7 @@ const KEY = 'nl-racing-ampere-v1';
 // records are per car (and per physics version: laps from the old generic car don't carry over)
 const recordPrefix = { original: 'nl-racing-feb-v1:', simulation: 'nl-racing-feb-v2:', damp: 'nl-racing-feb-v2:damp:' };
 const handlingLabel = { original: 'Original', simulation: 'Simulation', damp: 'Damp track' };
-const STORE_KEY = id => recordPrefix[prefs.handling] + (prefs.track && prefs.track !== 'ridge' ? prefs.track + ':' : '') + id;
+const STORE_KEY = id => recordPrefix[prefs.handling] + (T.key === 'ridge' ? '' : T.key + ':') + id;
 const freshStore = () => ({ bestLap: null, bestSec: [null, null, null], ghost: null, tel: null, laps: 0 });
 let store = freshStore(), saveNote = '', unsavedLaps = 0;
 // Keep only the records that the browser could not save in full.
@@ -556,6 +589,7 @@ function save() {
 }
 let prefs = { handling: 'original', assist: true, aid: false, ghost: true, ultra: false, cam: 0, car: 'sn3', track: 'ridge', line: true, wheelRot: 900, ffbGain: 60, ffbInv: false };
 try { const p = localStorage.getItem(KEY + '-prefs'); if (p) prefs = Object.assign(prefs, JSON.parse(p)); } catch (e) {}
+if (prefs.layout !== 'legacy') prefs.layout = 'mapped';
 if (!Object.hasOwn(recordPrefix, prefs.handling)) prefs.handling = 'original';
 if (!['overcast', 'sunset', 'floodlights'].includes(prefs.lighting)) prefs.lighting = 'circuit';
 prefs.rain = prefs.rain === true;
@@ -593,9 +627,10 @@ function isSimulation() {
   return prefs.handling === 'simulation' || prefs.handling === 'damp';
 }
 // Estimates for slicks on a thin film of water. The model excludes standing water.
-function surfaceGrip(grass, curb) {
-  if (prefs.handling === 'damp') return grass ? .4 * .63 : curb ? .94 * .70 : .78;
-  return grass ? .4 : curb ? .94 : 1;
+function surfaceGrip(grass = 0, curb = 0) {
+  const asphalt = 1 - grass - curb;
+  if (prefs.handling === 'damp') return grass * .4 * .63 + curb * .94 * .70 + asphalt * .78;
+  return grass * .4 + curb * .94 + asphalt;
 }
 const DRIVER_KG = 68;
 const AIR = 0.5 * 1.162;   // rho/2 (kg/m^3): the density the DSS aero figures were computed at, so CL*A and CD*A round-trip exactly
@@ -608,15 +643,15 @@ const CARS = {
   sn3: { name: 'SN3', year: '2023–24', num: '271', m: 218.9 + DRIVER_KG, front: 0.513, L: 1.55, tw: 1.20, h: 0.279, rw: 0.267, rim: 0.165,
     ClA: 641.83 / Q80, CdA: 441.01 / Q80, aeroF: 0.445, G: 3.54, Tmax: 230, Pmax: 35280,
     kF: 209.9, kR: 172.4, rcF: 0.100, rcR: 0.060, kwF: 12.56, kwR: 10.32, bias: brakeSplit(0.625, 34, 1.0, 32) /* 5/8 in and 1 in masters, P34 / P32 calipers */, rack: 4.0,
-    look: LOOKS.sn3 },
+    treadWidth: 7 * .0254, look: LOOKS.sn3 },
   sn4: { name: 'SN4', year: '2024–25', num: '257', m: 236.988 + DRIVER_KG, front: 0.535, L: 1.592, tw: 1.227, h: 0.273, rw: 0.2032, rim: 0.127,
     ClA: 1153 / Q80, CdA: 429 / Q80, aeroF: 0.45 /* not given on the DSS; estimate */, G: 2.91, Tmax: 220, Pmax: 35280,
     kF: 400, kR: 350, rcF: 0.115, rcR: 0.165, kwF: 23.63, kwR: 16.26, bias: brakeSplit(0.625, 30, 0.8125, 24) /* 5/8 and 13/16 in masters, P30 / P24 */, rack: 4.0,
-    look: LOOKS.sn4 },
+    treadWidth: 7.3 * .0254, look: LOOKS.sn4 },
   sn5: { name: 'SN5', year: '2025–26', num: '100', m: 248.6 + DRIVER_KG, front: 0.521, L: 1.55, tw: 1.208, h: 0.2585, rw: 0.2032, rim: 0.127,
     ClA: 949.5 / Q80, CdA: 341.58 / Q80, aeroF: 0.3825, G: 2.91, Tmax: 220, Pmax: 52920,
     kF: 310.8, kR: 269.8, rcF: 0.040, rcR: 0.040, kwF: 32.13, kwR: 19.49, bias: brakeSplit(0.625, 30, 0.8125, 24) /* same; matches the DSS 1 g pressures (73.5 / 44.4 bar) */, rack: 4.0,
-    look: LOOKS.sn5 }
+    treadWidth: 7.3 * .0254, look: LOOKS.sn5 }
 };
 const CAR_IDS = Object.keys(CARS);
 // shared: EMRAX 228 (6500 rpm design max on all three DSS), chain + Drexler LSD
@@ -641,8 +676,17 @@ function applyCar(id) {
   // any speed; this is the full-pedal torque across all four wheels (enough to lock a loaded front at top speed)
   const fzFront = (c.m * VP.g * c.front + AIR * Math.max(0, c.ClA) * VP.vmax * VP.vmax * c.aeroF) / 2 + c.m * 1.8 * VP.g * VP.h / VP.L / 2;
   VP.Tbw = 2 * TY.mu0 * 1.3 * fzFront * VP.rw / c.bias;
+  VP.reverseTorque = .35 * VP.Tmax * VP.G;
   VP.Pmech = c.Pmax * 0.92;                                    // pack power through the inverter + motor (92%, estimate)
   VP.mu = TY.mu0 * surfaceGrip();                               // Nominal grip at the reference load.
+  // The manual pedal keys use fixed ranges for the car and surface. They do
+  // not sense wheel slip. Leave room for brake bias and lateral tire forces.
+  VP.keyBrakeDecel = .70 * VP.mu * VP.g;
+  const weight = VP.m * VP.g;
+  VP.keyDriveForce = .85 * VP.mu * weight * (1 - VP.front);
+  // Include the extra rolling resistance so the car can start on the climb at Spa.
+  const extraDrag = rollingForce(TY.crr, weight, 1) - rollingForce(TY.crr, weight, 0);
+  VP.keyGrassForce = VP.keyDriveForce * surfaceGrip(1) / surfaceGrip() + extraDrag;
   VP.splitSteering = VP.id === 'sn5' && isSimulation();
   WX[0] = WX[1] = VP.a; WX[2] = WX[3] = -VP.b; WY[0] = WY[2] = VP.tw / 2; WY[1] = WY[3] = -VP.tw / 2;
 }
@@ -661,15 +705,29 @@ const SEG = [['S',222.06],['R',18,150],['S',60],['L',45,80],['S',40],['R',55,45]
 const TRACK_DEFS = Object.assign({ ridge: { name: 'Ridge', sub: 'Original circuit', halfW: 5.6, seg: SEG, len: 1701, elevMode: 'ridge', smooth: 30 } }, REAL_TRACKS);
 const TRACK_IDS = Object.keys(TRACK_DEFS);
 let TRACK_ID, TD, HALF_W, KERB_W, T, elevation;
+function trackDefinition(id) {
+  return prefs.layout === 'mapped' && Object.hasOwn(mappedTracks, id) ? mappedTracks[id] : TRACK_DEFS[id];
+}
 function loadLayout(id) {
   TRACK_ID = TRACK_IDS.includes(id) ? id : 'ridge';
-  TD = TRACK_DEFS[TRACK_ID];
+  TD = trackDefinition(TRACK_ID);
   HALF_W = TD.halfW;
   KERB_W = Math.min(1.25, 0.25 * HALF_W);
   T = buildTrack();
+  T.key = TRACK_ID + (TD.survey ? '-mapped' : '');
+  if (TD.survey) {
+    T.scale = TD.scale;
+    T.startM = TD.startM;
+    T.terrainHeight = courseTerrain(T, TD.survey);
+    T.extent = 0;
+    for (let i = 0; i < T.N; i++) T.extent = Math.max(T.extent, Math.hypot(T.X[i], T.Y[i]));
+    T.pit = createPitLane(T, TRACK_ID, TD);
+  }
+  T.edges = createTrackEdges(T);
   elevation = roadProfile(T);
 }
 function centerline(TD) {
+  if (TD.survey) return mappedRoute(TD);
   const SEG = TD.seg;
   let x = 0, y = 0, h = 0; const raw = [[0, 0]]; const segEnd = [];
   for (const s of SEG) {
@@ -705,8 +763,8 @@ function centerline(TD) {
 }
 function buildTrack() {
   const WALL = HALF_W + 9.5;
-  const { X, Y, N, ds, L: TRACK_LEN, s0, segEnd, cum, sc } = centerline(TD);
-  const TX = new Float32Array(N), TY = new Float32Array(N), NX = new Float32Array(N), NY = new Float32Array(N), K = new Float32Array(N), H = new Float32Array(N), HD = new Float32Array(N);
+  const { X, Y, N, ds, L: TRACK_LEN, s0, segEnd, cum, sc, H: surveyedHeight } = centerline(TD);
+  const TX = new Float32Array(N), TY = new Float32Array(N), NX = new Float32Array(N), NY = new Float32Array(N), K = new Float32Array(N), H = surveyedHeight ?? new Float32Array(N), HD = new Float32Array(N);
   for (let k = 0; k < N; k++) { const a = (k - 1 + N) % N, b = (k + 1) % N; let tx = X[b] - X[a], ty = Y[b] - Y[a]; const l = Math.hypot(tx, ty); tx /= l; ty /= l; TX[k] = tx; TY[k] = ty; NX[k] = -ty; NY[k] = tx; }
   for (let k = 0; k < N; k++) { const a = (k - 3 + N) % N, b = (k + 3) % N; K[k] = wrapA(Math.atan2(TY[b], TX[b]) - Math.atan2(TY[a], TX[a])) / (6 * ds); }
   const lapFrac = k => ((k * ds + s0) % TRACK_LEN) / TRACK_LEN; // position in the source layout (0 = its first segment)
@@ -715,7 +773,7 @@ function buildTrack() {
     const E = TD.elev, eAt = u => { let i = E.length - 1; for (let j = 0; j < E.length; j++) if (E[j][0] <= u) i = j; const a = E[i], b = E[(i + 1) % E.length], span = ((b[0] - a[0]) + 1) % 1 || 1; return lerp(a[1], b[1], clamp(((u - a[0]) + 1) % 1 / span, 0, 1)); };
     const raw2 = new Float32Array(N); for (let k = 0; k < N; k++) raw2[k] = eAt(lapFrac(k));
     for (let k = 0; k < N; k++) { let a = 0; for (let q = -7; q <= 7; q++) a += raw2[(k + q + N) % N]; H[k] = a / 15; }
-  } else for (let k = 0; k < N; k++) {
+  } else if (!surveyedHeight) for (let k = 0; k < N; k++) {
     const u = k / N, s2 = Math.sin(Math.PI * u) ** 2;
     H[k] = TD.elevMode === 'ridge' ? 13 * s2 + 4.5 * Math.sin(6 * Math.PI * u + 0.6) * s2 + 1.5 * Math.sin(10 * Math.PI * u) * s2
       : TD.elevMode === 'gentle' ? 3 * s2 + 1.2 * Math.sin(6 * Math.PI * u + 1) * s2 : 0.15 * Math.sin(2 * Math.PI * u) ** 2;
@@ -724,9 +782,10 @@ function buildTrack() {
   // kerbs where curvature is high for this track (dilated); narrow FSAE-style tracks only kerb the tight stuff
   const kerbR = HALF_W < 4 ? 14 : HALF_W < 5 ? 45 : 110, kd = HALF_W < 4 ? 3 : 7;
   const kerb = new Uint8Array(N); for (let k = 0; k < N; k++) if (Math.abs(K[k]) > 1 / kerbR) for (let q = -kd; q <= kd; q++) kerb[(k + q + N) % N] = 1;
-  // sector boundaries: the original track's are hand-placed (end of the esses and of the hook); others split in thirds
-  const segS = segEnd.map(i => ((cum[Math.min(i, cum.length - 1)] * sc - s0) % TRACK_LEN + TRACK_LEN) % TRACK_LEN);
-  const sectors = TRACK_ID === 'ridge' ? [segS[4] + 8, segS[10] + 10] : [TRACK_LEN / 3, TRACK_LEN * 2 / 3];
+  // Ridge uses the exit of the esses and the hook. The older short courses use equal thirds.
+  const segmentEnd = n => ((cum[segEnd[n]] * sc - s0) % TRACK_LEN + TRACK_LEN) % TRACK_LEN;
+  const sectors = TD.sectors ?? (TRACK_ID === 'ridge'
+    ? [segmentEnd(4) + 8, segmentEnd(10) + 10] : [TRACK_LEN / 3, TRACK_LEN * 2 / 3]);
   // barrier distance per side: WALL, or halfway to another part of the lap when one runs close, or inside a
   // tight corner's radius. +side (left of travel) = WL, -side = WR.
   const WL = new Float32Array(N).fill(WALL), WR = new Float32Array(N).fill(WALL), minW = HALF_W + KERB_W + 0.8;
@@ -748,13 +807,35 @@ function buildTrack() {
     for (let k = 0; k < N; k++) { let m = 1e9; for (let q = -4; q <= 4; q++) m = Math.min(m, a[(k + q + N) % N]); W[k] = m; }
     a.set(W); for (let k = 0; k < N; k++) { let t = 0; for (let q = -4; q <= 4; q++) t += a[(k + q + N) % N]; W[k] = Math.max(minW, t / 9); }
   }
-  // grid slot: 68 m behind the line on the original track, less if the straight is short
-  const gridK = -Math.round(Math.min(68, Math.max(20, s0 + 6)) / ds);
+  // Leave six meters for the bend to straighten before the grid. Each GP route has its own start stripe.
+  const approach = TD.approach ?? clamp(s0 - 6, 20, 68);
+  const gridK = -Math.round(approach / ds);
   return { N, ds, L: TRACK_LEN, X, Y, TX, TY, NX, NY, K, H, HD, kerb, sectors, WL, WR, gridK };
 }
 loadLayout(prefs.track);
 const wallAt = (k, side) => side > 0 ? T.WL[(k + T.N) % T.N] : T.WR[(k + T.N) % T.N];
 function trackH(s) { const f = ((s % T.L) + T.L) % T.L / T.ds, i = Math.floor(f), t = f - i; return lerp(T.H[i % T.N], T.H[(i + 1) % T.N], t); }
+function pitJunction(pit, offset, i, j, t) {
+  // Across the unmarked pavement, change from the track to the pit lane
+  // before the car reaches the divider. Both paths use the same timing line.
+  const main = (i + t) * T.ds;
+  const distance = main > T.L / 2 ? main - T.L : main;
+  // A pit gate crosses the main road at a small angle. Match the road
+  // along that whole cross section, including the outside of the curb.
+  const fromStart = distance + (T.N - T.pit.start) * T.ds;
+  const toEnd = T.pit.end * T.ds - distance;
+  const blend = smooth(HALF_W, HALF_W + 3.5, offset) * smooth(0, 5, Math.min(fromStart, toEnd));
+  if (blend === 1) return;
+  const sample = values => lerp(values[i], values[j], t);
+  pit.main = lerp(distance, pit.main, blend);
+  pit.h = lerp(sample(T.H), pit.h, blend);
+  pit.grade = lerp(sample(T.HD), pit.grade, blend);
+  pit.curvature = lerp(sample(elevation.curvature), pit.curvature, blend);
+  const nx = lerp(sample(T.NX), pit.nx, blend), ny = lerp(sample(T.NY), pit.ny, blend);
+  const length = Math.hypot(nx, ny);
+  pit.nx = nx / length;
+  pit.ny = ny / length;
+}
 // nearest projection with local window search
 function project(x, y, hint, win) {
   let best = 1e18, bi = 0;
@@ -762,9 +843,27 @@ function project(x, y, hint, win) {
   else for (let q = -win; q <= win; q++) { const k = (hint + q + T.N) % T.N; const d = (T.X[k] - x) ** 2 + (T.Y[k] - y) ** 2; if (d < best) { best = d; bi = k; } }
   const a = bi, b = (bi + 1) % T.N, c = (bi - 1 + T.N) % T.N;
   let i0 = a, i1 = b; const fwd = (x - T.X[a]) * T.TX[a] + (y - T.Y[a]) * T.TY[a]; if (fwd < 0) { i0 = c; i1 = a; }
-  const ex = T.X[i1] - T.X[i0], ey = T.Y[i1] - T.Y[i0]; const t = clamp(((x - T.X[i0]) * ex + (y - T.Y[i0]) * ey) / (ex * ex + ey * ey), 0, 1);
+  const ex = T.X[i1] - T.X[i0], ey = T.Y[i1] - T.Y[i0];
+  let t = clamp(((x - T.X[i0]) * ex + (y - T.Y[i0]) * ey) / (ex * ex + ey * ey), 0, 1);
+  if (T.pit) {
+    // Use the same cross sections as the road mesh at a curved junction.
+    const from = (x - T.X[i0]) * T.TX[i0] + (y - T.Y[i0]) * T.TY[i0];
+    const to = (T.X[i1] - x) * T.TX[i1] + (T.Y[i1] - y) * T.TY[i1];
+    if (from + to > 1e-6) t = clamp(from / (from + to), 0, 1);
+  }
   const px = T.X[i0] + ex * t, py = T.Y[i0] + ey * t;
   const nx = lerp(T.NX[i0], T.NX[i1], t), ny = lerp(T.NY[i0], T.NY[i1], t);
+  // The pit exit at Spa bypasses the hairpin. Use its own tangent and
+  // elevation, but keep a continuous lap distance for the timer and replay.
+  if (T.pit && (i0 >= T.pit.start || i0 < T.pit.end) && (x - px) ** 2 + (y - py) ** 2 > HALF_W ** 2) {
+    const pit = T.pit.project(x, y);
+    if (pit) {
+      pitJunction(pit, Math.hypot(x - px, y - py), i0, i1, t);
+      const s = (pit.main + T.L) % T.L;
+      const k = s / T.ds, i = Math.floor(k);
+      return { idx: Math.round(k) % T.N, s, d: pit.d, nx: pit.nx, ny: pit.ny, i0: i, t: k - i, pit };
+    }
+  }
   return { idx: bi, s: (i0 + t) * T.ds, d: (x - px) * nx + (y - py) * ny, nx, ny, i0, t };
 }
 
@@ -803,7 +902,8 @@ const optics = createCameraEffects(renderer, camera, image => {
   if (G.photo) reflections.photograph(scene, car3.g, ghost3.g, effects);
   else if (prefs.ultra) reflections.capture(scene, car3.g, ghost3.g, effects);
 });
-const surfaces = loadSurfaces(renderer, () => {
+const surfaces = loadSurfaces(renderer, texture => {
+  if (G.mode === 'title' && texture === surfaces.probe && sceneReady()) schedulePreparation();
   if (G.photo) reflections.reset();
   wake();
 }, TRACK_ID, prefs.lighting);
@@ -818,14 +918,15 @@ function addOrbs({ height: groundH, nearest: nearTrack }) {
 /* ---------------------------------------------------------------- car model */
 let car3 = null, ghost3 = null;
 
-function rebuildCar() {
+function rebuildCar(model = makeCar(VP, false, LIVERY_STRIPES, surfaces)) {
+  optics.resetPreparation();
   if (car3) {
     carShadow.release();
     scene.remove(car3.g, ghost3.g);
     disposeCar(car3, surfaces);
     disposeCar(ghost3);
   }
-  car3 = makeCar(VP, false, LIVERY_STRIPES, surfaces);
+  car3 = model;
   keepCarSharp(car3);
   reflections.prepare(car3);
   ghost3 = makeCar(VP, true);
@@ -834,18 +935,22 @@ function rebuildCar() {
   wake();
 }
 
-// The menu uses static images. Defer the model until the driver starts a run.
-let modelChanged = true;
+// Only a complete car enters the scene. A new selection replaces the unfinished model before any GPU upload.
+let carParts;
+function queueCar() {
+  carParts = assembleCar(VP, false, LIVERY_STRIPES, surfaces);
+}
+queueCar();
 function selectCar(id) {
   if (!CARS[id] || VP.id === id) return;
   applyCar(id); prefs.car = id; savePrefs(); loadRecords();
-  modelChanged = true;
+  queueCar();
   lapSim(RL, envFor(VP.id)); paintLine();
   refreshTitle(); wake();
 }
 function stripeLivery(on) {
   LIVERY_STRIPES = on;
-  if (G.mode === 'title') modelChanged = true;
+  if (G.mode === 'title') queueCar();
   else rebuildCar();
 }
 
@@ -856,11 +961,12 @@ const spray = createSpray(effects);
 const car = { alr: [0, 0, 0, 0], dvx: 0, w: [0, 0, 0, 0], Fl: [0, 0, 0, 0], Ft: [0, 0, 0, 0], util: [0, 0, 0, 0], kap: [0, 0, 0, 0], alp: [0, 0, 0, 0], abs: [1, 1, 1, 1], tc: 1, rpm: 0, x: 0, y: 0, psi: 0, vx: 0, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, idx: 0, s: 0, d: 0, nx: 0, ny: 1, rev: false, revT: 0, spin: [0, 0, 0, 0], slip: [0, 0, 0, 0], off: [0, 0, 0, 0], kerb: [0, 0, 0, 0], Fz: [0, 0, 0, 0], power: 0, wp: [[0, 0], [0, 0], [0, 0], [0, 0]], energy: 0, impact: 0, offAll: 0 };
 // The painted apron has curb grip without the vibration of a raised curb.
 car.apron = [0, 0, 0, 0];
+car.tireAx = car.tireAy = 0;
 function placeCar(k, back) {
-  car.apron.fill(0);
+  car.off.fill(0); car.kerb.fill(0); car.apron.fill(0);
   const i = ((k % T.N) + T.N) % T.N;
   Object.assign(car, { x: T.X[i] - T.TX[i] * (back || 0), y: T.Y[i] - T.TY[i] * (back || 0), psi: Math.atan2(T.TY[i], T.TX[i]), vx: 0, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, rev: false, revT: 0, idx: i }); syncWheels();
-  const p = project(car.x, car.y, -1, 0); car.idx = p.idx; car.s = p.s; car.d = p.d;
+  const p = project(car.x, car.y, -1, 0); car.idx = p.idx; car.s = p.s; car.d = p.d; car.pit = p.pit;
 }
 /* ---- Vehicle model: two-track with wheel dynamics, after FEBSim's two_track.py ----
    - Tyres: Pacejka "magic formula" with combined slip (the generic coefficients and weighting functions in
@@ -880,14 +986,20 @@ const pacX = (k, D) => D * Math.sin(TY.Cx * Math.atan((1 - TY.Ex) * TY.Bx * k + 
 const pacY = (a, D) => D * Math.sin(TY.Cy * Math.atan((1 - TY.Ey) * TY.By * a + TY.Ey * Math.atan(TY.By * a)));
 // slip at the peak of each curve (for the slip display, TC/ABS targets and the driver's limits)
 const PEAK = (() => { let ka = 0, kb = 0, aa = 0, ab = 0; for (let x = 0.001; x < 0.6; x += 0.001) { const fx = pacX(x, 1), fy = pacY(x, 1); if (fx > kb) { kb = fx; ka = x; } if (fy > ab) { ab = fy; aa = x; } } return { k: ka, a: aa }; })();
-// front share of lateral load transfer. FEBSim's k_roll is a 0.5 placeholder and FEB's spring/ARB rates aren't
-// in the repos; RWD FSAE cars typically run 55-60% front so the fronts saturate first (stable at the limit). Estimate.
 // rear toe-in (each wheel's front turned toward the centreline): standard FSAE practice for stability under power.
 // FEB's alignment sheets aren't in the repos; 0.3 deg is a typical value (estimate)
 const REAR_TOE = 0.3 * Math.PI / 180;
 const J_WHEEL = 0.18, J_MOTOR = 0.0383;                   // kg m^2: wheel+tyre+hub+disc (estimate), EMRAX 228 rotor
 const DIFF = { pre: 10, lockOn: 0.58, lockOff: 0.43 };   // Drexler 40/50 deg ramps (all three DSS), interpolated from FEBSim powertrain.py 45/60 = 51/29 %
-function syncWheels() { const w = car.vx / VP.rw; for (let i = 0; i < 4; i++) { car.w[i] = w; car.alr[i] = 0; } car.dvx = 0; car.tc = 1; car.abs.fill(1); }
+function syncWheels() {
+  const w = car.vx / VP.rw;
+  for (let i = 0; i < 4; i++) { car.w[i] = w; car.alr[i] = 0; }
+  car.tireAx = car.ax;
+  car.tireAy = car.ay;
+  car.dvx = 0;
+  car.tc = 1;
+  car.abs.fill(1);
+}
 /* ---- Virtual driver (keyboard and gamepad) ----
    A keyboard has on/off keys and a stick has a few cm of travel; a real driver's hands and feet are analog and
    feel the tyres. So for those devices the inputs are intents, and this layer does what a driver's limbs do,
@@ -906,8 +1018,23 @@ function vdReset() { VD.s = 0; VD.thr = 0; VD.brk = 0; VD.iy = 0; }
 // The rear tires can carry different loads and run on different surfaces.
 function tireGrip(i, includeApron) {
   const load = car.Fz[i];
-  const surface = surfaceGrip(car.off[i], car.kerb[i] || (includeApron && car.apron[i]));
+  const surface = surfaceGrip(car.off[i], car.kerb[i] + (includeApron ? car.apron[i] : 0));
   return tyreMu(load) * load * surface;
+}
+// Retain a small reserve for changes in load as the driver presses a pedal.
+function longitudinalReserve(i) {
+  const grip = tireGrip(i, true);
+  return .95 * Math.sqrt(Math.max(0, grip * grip - car.Ft[i] ** 2));
+}
+// One pedal sets the pressure at all four brakes. An airborne wheel can lock.
+function rollingBrakeLimit() {
+  let pedal = 1;
+  for (let i = 0; i < 4; i++) {
+    if (!car.Fz[i]) continue;
+    const share = (i < 2 ? VP.bias : 1 - VP.bias) / 2;
+    pedal = Math.min(pedal, longitudinalReserve(i) * VP.rw / (share * VP.Tbw));
+  }
+  return pedal;
 }
 function virtualDriver(dt, it, E) {
   const c = car, v = Math.max(0.5, Math.hypot(c.vx, c.vy)), vx = Math.max(0.5, Math.abs(c.vx));
@@ -951,6 +1078,7 @@ function virtualDriver(dt, it, E) {
     const thresh = prefs.assist ? clamp((envAt(E.brk, v) * VP.m - AIR * VP.CdA * v * v) * VP.rw / Math.max(1, VP.Tbw) * 1.1, 0.05, 1) : envAt(E.brkL, v);
     // braking that would take the car past its combined limit is held back; a little always gets through
     brake = Math.min(brake * thresh, thresh * Math.max(0.12, left * 1.05));
+    if (isSimulation() && !prefs.assist) brake = Math.min(brake, rollingBrakeLimit());
     // rear starting to rotate under braking: ease off, as a driver does
     // (the more the rear is sliding past the front, the more the foot comes off; fully off once it's well past)
     const rearSlip = Math.max(Math.abs(c.alp[2]), Math.abs(c.alp[3])), frontSlip = Math.max(Math.abs(c.alp[0]), Math.abs(c.alp[1]));
@@ -963,10 +1091,15 @@ function virtualDriver(dt, it, E) {
   // throttle is far less force than the tyres can take)
   if (thr > 0) {
     const rearLoad = c.Fz[2] + c.Fz[3];
-    const rearGrip = isSimulation()
-      ? tireGrip(2, true) + tireGrip(3, true)
-      : tyreMu(rearLoad / 2) * rearLoad * surfaceGrip();
-    thr = Math.min(thr, Math.max(prefs.assist ? 0.35 : 0.25, left * 1.15 * rearGrip / Math.max(1, motorForce(c.vx))));
+    const drive = Math.max(1, motorForce(c.vx));
+    if (isSimulation() && !prefs.assist) {
+      thr = Math.min(thr, (longitudinalReserve(2) + longitudinalReserve(3)) / drive);
+    } else {
+      const rearGrip = isSimulation()
+        ? tireGrip(2, true) + tireGrip(3, true)
+        : tyreMu(rearLoad / 2) * rearLoad * surfaceGrip();
+      thr = Math.min(thr, Math.max(prefs.assist ? 0.35 : 0.25, left * 1.15 * rearGrip / drive));
+    }
   }
   // pushing wide on power: the fronts near their peak slip and the car turning clearly less than the hands ask.
   // (Some yaw lag is normal - the tyres build force over their relaxation length and the car understeers a
@@ -1011,30 +1144,23 @@ function advanceOriginalWheels(dt, Ta, Tb) {
 let driveline;
 const peakLateralSlip = Math.tan(PEAK.a);
 const absReferenceSpeed = [0, 0, 0, 0];
-function simulationBrakePressure(i, target, torque, dt) {
-  const applyRate = 5, releaseRate = 14;
-  // Normalize braking slip and tire force to the direction of travel at each wheel.
+function simulationBrakePressure(i, target, previousPedal, dt) {
   const direction = absReferenceSpeed[i] < 0 ? -1 : 1;
-  const pressure = car.abs[i], slip = direction * car.kap[i], speed = Math.abs(absReferenceSpeed[i]);
-  const brake = torque * (i < 2 ? VP.bias : 1 - VP.bias) / 2;
-  // The rear brakes share the reflected rotor inertia.
+  const slip = direction * car.kap[i], speed = Math.abs(absReferenceSpeed[i]);
+  const fullTorque = VP.Tbw * (i < 2 ? VP.bias : 1 - VP.bias) / 2;
+  // Balance the torque at the contact patch. Allow two 240 Hz steps to
+  // correct the slip error. The rear wheels share the motor inertia.
+  const responseTime = Math.max(dt, 1 / 120);
   const inertia = i < 2 ? J_WHEEL : J_WHEEL + J_MOTOR * VP.G * VP.G / 2;
-  let change = dt * (slip < target ? -releaseRate : applyRate);
-  // After the first pedal step, limit the pressure increment to the angular impulse
-  // that brings the wheel to the target slip. Retain the original valve rates.
-  if (car.brk > dt / .07) {
-    const request = inertia * speed * (slip - target) / (dt * VP.rw * brake);
-    change = clamp(request, -releaseRate * dt, applyRate * dt);
-  }
-  // On loose ground, 10% pressure can hold a wheel stationary. Leave enough tire torque
-  // to restore wheel speed over the time for one full pressure release.
-  let minimum = .1;
-  if (pressure < .1 + releaseRate * dt) {
-    const rolling = TY.crr * car.Fz[i] * VP.rw * (car.off[i] ? 6 : 1);
-    const recovery = inertia * (target - slip) * speed * releaseRate / VP.rw;
-    minimum = Math.min(.1, pressure, Math.max(0, (-VP.rw * direction * car.Fl[i] - rolling - recovery) / brake));
-  }
-  return clamp(pressure + change, minimum, 1);
+  const correction = inertia * speed * (slip - target) / (responseTime * VP.rw);
+  const rolling = rollingForce(TY.crr, car.Fz[i], car.off[i]);
+  const request = (correction - VP.rw * (direction * car.Fl[i] + rolling)) / fullTorque;
+  // Limit the rate of change of actual pressure. A pedal that still moves
+  // down must not raise the pressure while the valve releases it.
+  const previous = previousPedal * car.abs[i];
+  const maximum = car.abs[i] === 1 ? 1 : previous + 5 * dt;
+  const pressure = clamp(request, previous - 14 * dt, maximum);
+  return clamp(pressure / car.brk, 0, 1);
 }
 
 // free = test-pad mode for measuring the car (no track: no kerbs, grass, walls or slope).
@@ -1070,7 +1196,7 @@ function stopOnTires(dt, steer, torque, road) {
     const sd = front ? frontWheelAngle(VP, steer, i) : (i === 2 ? -REAR_TOE : REAR_TOE);
     const cs = Math.cos(sd), sn = Math.sin(sd), fl = x * cs + y * sn;
     const brake = torque * (front ? VP.bias : 1 - VP.bias) * c.abs[i] / (2 * VP.rw);
-    const rolling = TY.crr * c.Fz[i] * (c.off[i] ? 6 : 1);
+    const rolling = rollingForce(TY.crr, c.Fz[i], c.off[i]);
     const force = Math.hypot(x, y), grip = tireGrip(i, Boolean(road));
     if (Math.abs(fl) > brake + rolling || force > grip) return false;
     // The slip solver replaces all four forces if any wheel fails this check.
@@ -1081,6 +1207,28 @@ function stopOnTires(dt, steer, torque, road) {
   c.alr.fill(0); c.alp.fill(0); c.kap.fill(0); c.slip.fill(0);
   absReferenceSpeed.fill(TY.vLow);
   return true;
+}
+// The tire can straddle the edge before its center leaves the pavement.
+// Assume uniform pressure across the tread. Resolve a seam on each half
+// to less than one millimeter, only if the two surfaces differ.
+function sampleTread(i, x, y, center) {
+  const steer = i < 2 ? frontWheelAngle(VP, car.delta, i) : (i === 2 ? -REAR_TOE : REAR_TOE);
+  const angle = car.psi + steer;
+  const dx = -Math.sin(angle) * VP.treadWidth / 2, dy = Math.cos(angle) * VP.treadWidth / 2;
+  for (let side = -1; side <= 1; side += 2) {
+    const edge = T.surfaceAt(x + side * dx, y + side * dy);
+    if (!edge || edge === center) continue;
+    let low = 0, high = 1;
+    for (let step = 0; step < 7; step++) {
+      const mid = (low + high) / 2;
+      if (T.surfaceAt(x + side * mid * dx, y + side * mid * dy) === edge) high = mid;
+      else low = mid;
+    }
+    const share = (1 - (low + high) / 2) / 2;
+    car.off[i] += share * (Number(edge === 'grass') - Number(center === 'grass'));
+    car.kerb[i] += share * (Number(edge === 'curb') - Number(center === 'curb'));
+    car.apron[i] += share * (Number(edge === 'apron') - Number(center === 'apron'));
+  }
 }
 function advanceCar(dt, inp, free) {
   const c = car, v = Math.hypot(c.vx, c.vy);
@@ -1101,9 +1249,10 @@ function advanceCar(dt, inp, free) {
     : c.delta;
   // Require a near stop before a brake command can select reverse after a spin.
   const canReverse = simulation ? v < 0.6 && !inp.brakeOnly : c.vx < 0.6;
-  const reversePedal = simulation ? inp.reversePedal ?? inp.brake : inp.brake;
+  const reversePedal = inp.reversePedal ?? (simulation ? inp.brake : Number(inp.brake > 0));
   if (reversePedal && !inp.thr && canReverse) { c.revT += dt; if (c.revT > 0.3) c.rev = true; } else c.revT = 0;
   if (c.rev && (inp.thr || c.vx > 1 || (simulation && inp.brakeOnly))) c.rev = false;
+  const previousPedal = c.brk;
   const thrIn = c.rev ? 0 : inp.thr, brkIn = c.rev ? 0 : inp.brake;
   c.thr += clamp(thrIn - c.thr, -dt / 0.05, dt / 0.08); c.brk += clamp(brkIn - c.brk, -dt / 0.05, dt / 0.07);
   // normal loads: static + aero + longitudinal and lateral transfer (accelerations lagged like the suspension)
@@ -1124,9 +1273,8 @@ function advanceCar(dt, inp, free) {
   // Reverse has its own torque limit. Only forward speed limits the forward motor torque.
   const forwardSpeed = Math.max(0, shaftSpeed);
   const Tm = Math.min(VP.Tmax, VP.Pmech / Math.max(forwardSpeed, 1)) * clamp((VP.rpmMax - forwardSpeed * 30 / Math.PI) / 250, 0, 1);
-  let Ta = c.rev ? -0.35 * VP.Tmax * VP.G * (inp.thr || inp.brake ? 1 : 0) * (c.vx > -4 ? 1 : 0) : c.thr * Tm * c.tc * VP.G * VP.eta;
+  let Ta = c.rev ? -VP.reverseTorque * reversePedal * Number(c.vx > -4) : c.thr * Tm * c.tc * VP.G * VP.eta;
   if (simulation && Ta < 0) {
-    Ta *= reversePedal;
     // A spinning tire can reach the reverse speed limit before the car does.
     // Limit the motor impulse using the inertia of both wheels and the reflected rotor.
     const rearInertia = 2 * J_WHEEL + J_MOTOR * VP.G * VP.G;
@@ -1159,17 +1307,17 @@ function advanceCar(dt, inp, free) {
     const Bxa = 13 * Math.cos(Math.atan(9.7 * k)), Exa = -Fz[i] / 10000, Gxa = Math.cos(Math.atan(Bxa * a - Exa * (Bxa * a - Math.atan(Bxa * a))));
     const Bys = 10.62 * Math.cos(Math.atan(7.8 * a)), Gyk = Math.cos(Math.atan(Bys * k - 0.3 * (Bys * k - Math.atan(Bys * k))));
     let fl = pacX(k, D) * Gxa, ft = -pacY(a, D) * Gyk;
-    // A locked tire opposes the slide regardless of steering angle. Use the straight skid force.
-    // Blend only past peak braking slip while the tread approaches a stop.
+    // A stationary tread opposes the slide, even after brake release.
+    // Base the transition on tire motion so the force is continuous at zero pedal pressure.
     let sliding = 0;
-    if (simulation && Tb * c.abs[i] > 0 && Math.abs(treadSpeed) < TY.vLow) {
+    if (simulation && Math.abs(treadSpeed) < TY.vLow) {
       const speed = Math.hypot(vl, vt);
-      const brakeSlip = (speed - Math.abs(treadSpeed)) / Math.max(speed, TY.vLow);
-      if (brakeSlip > PEAK.k) {
+      const skidSlip = (speed - Math.abs(treadSpeed)) / Math.max(speed, TY.vLow);
+      if (skidSlip > PEAK.k) {
         const lowSpeed = 1 - Math.abs(treadSpeed) / TY.vLow;
-        sliding = lowSpeed * (brakeSlip - PEAK.k) / (1 - PEAK.k);
+        sliding = lowSpeed * (skidSlip - PEAK.k) / (1 - PEAK.k);
         const slip = vl - treadSpeed;
-        const friction = -pacX(brakeSlip, D) / Math.hypot(slip, vt);
+        const friction = -pacX(skidSlip, D) / Math.hypot(slip, vt);
         fl += sliding * (friction * slip - fl);
         ft += sliding * (friction * vt - ft);
       }
@@ -1200,18 +1348,21 @@ function advanceCar(dt, inp, free) {
     // worse one can take.
     for (let i = 0; i < 4; i++) {
       const lim = -PEAK.k * (i < 2 ? 1 : 0.55) * Math.max(0.3, 1 - (c.alp[i] / PEAK.a) ** 2);
-      if (simulation && Tb > 0) c.abs[i] = simulationBrakePressure(i, lim, Tb, dt);
+      if (simulation) c.abs[i] = Tb > 0 && !stopped ? simulationBrakePressure(i, lim, previousPedal, dt) : 1;
       else c.abs[i] = clamp(c.abs[i] + dt * (kap[i] < lim ? -14 : 5), 0.1, 1);
     }
     c.abs[2] = c.abs[3] = Math.min(c.abs[2], c.abs[3]);
   } else { c.tc = 1; c.abs.fill(1); }
-  if (v > 0.05) { Fx -= drag * c.vx / v; Fy -= drag * c.vy / v; }
+  const dragX = v > .05 ? drag * c.vx / v : 0;
+  const dragY = v > .05 ? drag * c.vy / v : 0;
+  Fx -= dragX;
+  Fy -= dragY;
   if (road) {
     Fx += VP.m * road.gravityX;
     Fy += VP.m * road.gravityY;
   } else if (!free) {
-    const heading = c.psi - Math.atan2(T.TY[c.idx], T.TX[c.idx]);
-    Fx -= Wt * (T.HD[c.idx] * Math.cos(heading));
+    const heading = c.psi - (c.pit ? Math.atan2(-c.nx, c.ny) : Math.atan2(T.TY[c.idx], T.TX[c.idx]));
+    Fx -= Wt * ((c.pit?.grade ?? T.HD[c.idx]) * Math.cos(heading));
   }
   if (stopped) {
     // End the step with zero translation and yaw under the midpoint rule.
@@ -1220,6 +1371,7 @@ function advanceCar(dt, inp, free) {
     Mz = -VP.Iz * c.r / dt;
   } else if (simulation) {
     const loads = driveline.advance(dt, Ta, Tb, Fx, Fy, Mz);
+    Ta = loads.driveTorque;
     Fx = loads.x; Fy = loads.y; Mz = loads.yaw;
   }
   c.power = Ta / VP.G / VP.eta * shaftSpeed;
@@ -1243,10 +1395,16 @@ function advanceCar(dt, inp, free) {
   c.dvx = c.vx - vx0;
   // Original handling settles at low speed in Drive.
   if (!simulation && v < 0.4 && !inp.thr && !c.rev) { const kk = Math.exp(-dt * 8); c.vx *= kk; c.vy *= kk; c.r *= kk; for (let i = 0; i < 4; i++) c.w[i] *= kk; }
-  // Only forces on the car transfer load between the axles. Exclude gravity on a slope.
+  // The accelerometer senses drag. Assume drag acts through the center of mass.
+  // Only the tire forces have a moment arm equal to the height of that center.
   const lp = Math.min(1, dt / .06);
-  c.ax += (axb - (road?.gravityX ?? 0) - c.ax) * lp;
-  c.ay += (ayb - (road?.gravityY ?? 0) - c.ay) * lp;
+  const ax = axb - (road?.gravityX ?? 0), ay = ayb - (road?.gravityY ?? 0);
+  c.ax += (ax - c.ax) * lp;
+  c.ay += (ay - c.ay) * lp;
+  if (simulation) {
+    c.tireAx += (ax + dragX / VP.m - c.tireAx) * lp;
+    c.tireAy += (ay + dragY / VP.m - c.tireAy) * lp;
+  }
   const psi0 = c.psi;
   if (simulation) c.psi += turn;
   const cp = Math.cos(c.psi), sp = Math.sin(c.psi);
@@ -1264,34 +1422,29 @@ function advanceCar(dt, inp, free) {
   }
   c.x += dx * dt; c.y += dy * dt; if (!simulation) c.psi += c.r * dt;
   if (free) return;
+  T.edges.resolve(c, VP, dx * dt, dy * dt);
   // track relation
-  const p = project(c.x, c.y, c.idx, 12); c.idx = p.idx; c.s = p.s; c.d = p.d; c.nx = p.nx; c.ny = p.ny;
+  const p = project(c.x, c.y, c.idx, 12); c.idx = p.idx; c.s = p.s; c.d = p.d; c.pit = p.pit; c.nx = p.nx; c.ny = p.ny;
   let allOff = true;
   for (let i = 0; i < 4; i++) {
     const wx = c.x + WX[i] * cp - WY[i] * sp, wy = c.y + WX[i] * sp + WY[i] * cp; c.wp[i][0] = wx; c.wp[i][1] = wy;
     const dw = c.d + (WX[i] * cp - WY[i] * sp) * p.nx + (WX[i] * sp + WY[i] * cp) * p.ny, ad = Math.abs(dw);
-    const hasK = T.kerb[p.idx];
+    const hasK = !p.pit?.separate && T.kerb[p.idx];
     // Keep the original track limits even when the tire is on a paved apron.
     const outside = ad > HALF_W + (hasK ? KERB_W : 0.35);
     if (!outside) allOff = false;
-    const surface = simulation && T.surfaceAt?.(wx, wy);
+    const sampleRoad = simulation || p.pit || (T.pit && (outside || T.pit.open[p.idx]));
+    const surface = sampleRoad ? T.surfaceAt?.(wx, wy) : null;
     c.off[i] = Number(surface ? surface === 'grass' : outside);
     c.kerb[i] = Number(surface ? surface === 'curb' : hasK && ad > HALF_W - .15 && !outside);
     c.apron[i] = Number(surface === 'apron');
-  }
-  c.allOff = allOff;
-  // barrier
-  const lim = wallAt(p.idx, c.d > 0 ? 1 : -1) - 1.0;
-  if (Math.abs(c.d) > lim) {
-    const sg = Math.sign(c.d), pen = Math.abs(c.d) - lim; c.x -= p.nx * sg * pen; c.y -= p.ny * sg * pen; c.d = sg * lim;
-    const wvx = c.vx * cp - c.vy * sp, wvy = c.vx * sp + c.vy * cp; const vn = wvx * p.nx * sg + wvy * p.ny * sg;
-    if (vn > 0) {
-      const tx = wvx - vn * p.nx * sg, ty = wvy - vn * p.ny * sg, f = Math.max(0.35, 1 - vn * 0.05);
-      const nwx = tx * f - vn * 0.3 * p.nx * sg, nwy = ty * f - vn * 0.3 * p.ny * sg;
-      c.vx = nwx * cp + nwy * sp; c.vy = -nwx * sp + nwy * cp; c.r *= 0.5;
-      if (vn > 1.5) c.impact = Math.max(c.impact, vn);
+    // The center of the road has no surface transitions. Include a meter
+    // at each edge for the tire width and the curvature of the road.
+    if (simulation && surface && (surface !== 'road' || ad > HALF_W - 1 || p.pit)) {
+      sampleTread(i, wx, wy, surface);
     }
   }
+  c.allOff = allOff;
 }
 
 /* ---------------------------------------------------------------- racing line + lap sim
@@ -1303,8 +1456,18 @@ function advanceCar(dt, inp, free) {
    Speed: quasi-steady-state lap sim in the style of FEBSim / OpenLAP: corner speed from the car's grip
    with downforce, a forward pass limited by motor force and rear traction, a backward pass limited by
    braking grip, and the friction ellipse throughout, all measured from the driving physics itself. */
-function buildRacingLine() {
+function optimizeLine() {
   const N = T.N, lim = Math.max(0.3, HALF_W - 1.1), n = new Float64Array(N);
+  function inset(insideCurvature) {
+    // Leave room for the inside rear wheel on bends with a radius below 9.5 m.
+    const rear = .4 * smooth(.105, .19, insideCurvature);
+    // The short mapped circuits put the brake zones close to the grass.
+    // Allow a 60 cm correction on entry. Use the full width at the apex.
+    const correction = TD.survey ? .6 * (1 - smooth(.01, .06, insideCurvature)) : 0;
+    return Math.max(rear, correction);
+  }
+  const left = Float64Array.from(T.K, k => lim - inset(k));
+  const right = Float64Array.from(T.K, k => -lim + inset(-k));
   const px = k => T.X[k] + T.NX[k] * n[k], py = k => T.Y[k] + T.NY[k] * n[k];
   const curv = (ax, ay, bx, by, cx, cy) => { const cr = (bx - ax) * (cy - by) - (by - ay) * (cx - bx); return 2 * cr / Math.max(1e-9, Math.hypot(bx - ax, by - ay) * Math.hypot(cx - bx, cy - by) * Math.hypot(cx - ax, cy - ay)); };
   const W = k => (k % N + N) % N;
@@ -1315,9 +1478,15 @@ function buildRacingLine() {
       const c0 = curv(px(a), py(a), px(k), py(k), px(b), py(b)), e = 0.05, n0 = n[k];
       n[k] = n0 + e; const c1 = curv(px(a), py(a), px(k), py(k), px(b), py(b)); n[k] = n0;
       if (Math.abs(c1 - c0) < 1e-9) continue;
-      n[k] = clamp(n0 + (target - c0) * e / (c1 - c0) * 0.5, -lim, lim);
+      n[k] = clamp(n0 + (target - c0) * e / (c1 - c0) * 0.5, right[k], left[k]);
     }
   }
+  return n;
+}
+
+function buildRacingLine() {
+  const N = T.N;
+  const n = lineOffsets[T.key]?.length === N ? lineOffsets[T.key] : optimizeLine();
   const X = new Float64Array(N), Y = new Float64Array(N), len = new Float64Array(N), kap = new Float64Array(N);
   for (let k = 0; k < N; k++) { X[k] = T.X[k] + T.NX[k] * n[k]; Y[k] = T.Y[k] + T.NY[k] * n[k]; }
   // curvature = heading change over +-3 samples / distance travelled. A 3-point circumradius is too noisy here:
@@ -1328,27 +1497,31 @@ function buildRacingLine() {
     const a = (k - 3 + N) % N, b = (k + 3) % N, ha = Math.atan2(Y[k] - Y[a], X[k] - X[a]), hb = Math.atan2(Y[b] - Y[k], X[b] - X[k]);
     kap[k] = wrapA(hb - ha) / Math.max(1e-6, arc / 2);
   }
-  return { N, n, X, Y, len, kap, v: new Float64Array(N), phase: new Uint8Array(N), brakePts: [], lap: 0 };
+  return { N, n, X, Y, len, kap, v: new Float64Array(N), phase: new Uint8Array(N), lap: 0 };
 }
 let RL = buildRacingLine();
 const circuit = { surfaces, trackH, project, windTime: { value: 0 } };
-let circuitLight, floodlights, wetRoad, coneMotion, updateContact, updateInstruments, updateRaceCamera, setGuide, Tm;
-function circuitReady() {
+let circuitLight, floodlights, wetRoad, coneMotion, updateContact, updateInstruments, updateRaceCamera, guide, Tm;
+let circuitParts;
+function matchesSelection() {
   return circuit.track === T && circuit.sky === surfaces.sky && circuit.water === surfaces.water;
 }
-function prepareCircuit() {
-  if (circuitReady()) return;
+// Yield between groups so the menu can process input. A change of track can interrupt any group.
+function* assembleCircuit() {
   if (circuit.track) {
     wetRoad?.release();
     // The car shaders refer to the lamp positions of one circuit.
-    if (floodlights || prefs.lighting === 'floodlights') modelChanged = true;
+    if (floodlights || prefs.lighting === 'floodlights') queueCar();
     floodlights?.dispose();
-    scene.remove(effects, car3.g, ghost3.g);
+    scene.remove(effects);
+    if (car3) scene.remove(car3.g, ghost3.g);
     // The gantry displays only one material per lamp. Release both states.
-    disposeGroup(scene, { sharedTextures: Object.values(surfaces), extraMaterials: [Tm.onM, Tm.offM] });
+    disposeGroup(scene, { sharedTextures: Object.values(surfaces), extraMaterials: Tm ? [Tm.onM, Tm.offM] : [] });
     scene.clear();
     scene = new THREE.Scene();
-    scene.add(effects, car3.g, ghost3.g);
+    scene.add(effects);
+    if (car3) scene.add(car3.g, ghost3.g);
+    Tm = guide = wetRoad = floodlights = circuitLight = null;
   }
   const land = terrainQueries(T, TRACK_ID);
   Object.assign(circuit, { scene, track: T, trackId: TRACK_ID, name: TD.name, halfWidth: HALF_W, kerbWidth: KERB_W, line: RL, land, wallAt: land.wallAt });
@@ -1356,41 +1529,69 @@ function prepareCircuit() {
   circuit.sky = surfaces.sky;
   circuit.water = surfaces.water;
   addOrbs(land);
-  updateContact = buildCircuit(circuit);
+  yield;
+  updateContact = yield* buildCircuit(circuit);
   coneMotion = createConeMotion(circuit, VP);
   T.surfaceAt = (x, y) => tireSurface(scene, x, y);
+  yield;
   buildLandmarks(circuit);
   floodlights = prefs.lighting === 'floodlights' ? installFloodlights(circuit) : null;
   circuitLight = lightCircuit(scene, TRACK_ID, surfaces, prefs.lighting, carShadow, floodlights);
-  buildRange(circuit, circuitLight.sun, wake);
+  circuit.range = buildRange(circuit, circuitLight.sun);
   circuit.scenery = createScenery(scene, camera, land.createHillTest(), () => !!G.photo);
+  yield;
   plantForest(circuit);
+  yield;
   circuit.grass = plantGrass(circuit);
-  Tm = buildVenue(circuit);
+  yield;
+  Tm = yield* buildVenue(circuit);
+  yield;
   buildMarkers(circuit);
   updateInstruments = createInstruments(T, VP);
-  updateRaceCamera = createRaceCamera(camera, T, land.wallAt, project, trackH);
-  setGuide = createGuide(scene, T, RL, HALF_W);
+  updateRaceCamera = createRaceCamera(camera, T, project, trackH);
+  guide = createGuide(scene, T, RL);
   wetRoad = surfaces.water ? dampRoad(circuit, effects) : null;
-  circuit.scenery.install(circuitLight.sun, circuit.grass);
+  circuit.scenery.install(circuitLight.sun, circuit.grass,
+    frustum => updateFlags(Tm.flags, circuit.windTime.value, frustum), () => prefs.ultra || !!wetRoad);
   paintLine();
 }
 
 /* Performance envelope (GGV) measured from the driving physics on a flat test pad, per car and assist setting:
    straight-line acceleration and braking against speed, and the highest steady lateral acceleration the car
    holds at each speed (speed held on throttle while steering lock is wound on slowly). The lap sim works from
-   these, so its corner speeds and braking points are exactly what the game car can do. */
+   these measurements to estimate a flying lap. */
 const ENV_DV = 1, ENV = new Map();
 function measureEnvelope() {
   const snap = structuredClone(car), dt = 1 / 240, nb = Math.ceil(VP.vmax / ENV_DV) + 3;
   const bin = v => Math.min(nb - 1, Math.max(0, Math.round(v / ENV_DV)));
-  const reset = vx => { Object.assign(car, { x: 0, y: 0, psi: 0, vx, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, rev: false, revT: 0 }); car.off.fill(0); car.kerb.fill(0); syncWheels(); };
+  const reset = vx => {
+    Object.assign(car, { x: 0, y: 0, psi: 0, vx, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, rev: false, revT: 0 });
+    car.off.fill(0); car.kerb.fill(0); car.apron.fill(0);
+    car.Fz.fill(0); car.Ft.fill(0);
+    syncWheels();
+  };
   const runs = (levels, v0, inpFor, stop, skip) => {           // best per-bin average over input levels
     const best = new Float64Array(nb), bestL = new Float64Array(nb).fill(1); runs.lvl = bestL;
     for (const L of levels) {
       const sum = new Float64Array(nb), n = new Float64Array(nb); reset(v0); let prev = car.vx, x = 0, t75 = 0;
-      for (let i = 0; i < 240 * 30 && !stop(); i++) { physStep(dt, inpFor(L), true); const a = (car.vx - prev) / dt; prev = car.vx; x += car.vx * dt; if (!t75 && x >= 75) t75 = (i + 1) * dt; if (i >= skip) { const b = bin(car.vx); sum[b] += a; n[b]++; } }
-      for (let b = 0; b < nb; b++) if (n[b] && Math.abs(sum[b] / n[b]) > best[b]) { best[b] = Math.abs(sum[b] / n[b]); bestL[b] = L; }
+      const pedal = new Float64Array(nb).fill(1);
+      for (let i = 0; i < 240 * 30 && !stop(); i++) {
+        const input = inpFor(L);
+        physStep(dt, input, true);
+        const a = (car.vx - prev) / dt;
+        prev = car.vx;
+        x += car.vx * dt;
+        if (!t75 && x >= 75) t75 = (i + 1) * dt;
+        if (i < skip) continue;
+        const b = bin(car.vx);
+        sum[b] += a;
+        n[b]++;
+        pedal[b] = Math.min(pedal[b], input.brake);
+      }
+      for (let b = 0; b < nb; b++) if (n[b] && Math.abs(sum[b] / n[b]) > best[b]) {
+        best[b] = Math.abs(sum[b] / n[b]);
+        bestL[b] = pedal[b];
+      }
       if (inpFor(L).thr && (!runs.t75 || (t75 && t75 < runs.t75))) runs.t75 = t75;
     }
     return best;
@@ -1411,8 +1612,13 @@ function measureEnvelope() {
     return Infinity;
   }
   const t75 = isSimulation() ? Math.min(...levels.map(sprintTime)) : runs.t75;
-  const brk = runs(raw ? [1, 0.85, 0.7, 0.55, 0.45, 0.35] : [1], VP.vmax, L => ({ thr: 0, brake: L, steer: 0 }), () => car.vx < 1, 48);
-  const brkL = runs.lvl;                                         // threshold pedal (just short of lock-up) per speed
+  // A straight skid can stop quickly but gives no steering control. Measure a
+  // rolling stop as the axle loads change. Retain the original calibration.
+  const pressures = raw && !isSimulation() ? [1, 0.85, 0.7, 0.55, 0.45, 0.35] : [1];
+  const brk = runs(pressures, VP.vmax, pressure => ({
+    thr: 0, brake: raw && isSimulation() ? rollingBrakeLimit() : pressure, delta: 0,
+  }), () => car.vx < 1, 48);
+  const brkL = runs.lvl;
   const lat = new Float64Array(nb), latV = [];
   // a sample only counts when the car is truly steady over a quarter second (body slip angle changing by < 0.7 deg,
   // speed held, slip under 10 deg): a car starting to spin briefly shows a high yaw rate while its slip angle is
@@ -1458,15 +1664,12 @@ function envFor(id) {
   const key = id + (prefs.assist ? ':a:' : ':r:') + prefs.handling;
   if (ENV.has(key)) return ENV.get(key);
   const keep = VP.id; if (keep !== id) applyCar(id);
-  const e = measureEnvelope(); ENV.set(key, e);
+  const e = envelopes[key] ?? measureEnvelope(); ENV.set(key, e);
   if (keep !== id) applyCar(keep);
   return e;
 }
 const envAt = (arr, v) => { const f = clamp(v / ENV_DV, 0, arr.length - 1.001), i = Math.floor(f); return arr[i] + (arr[i + 1] - arr[i]) * (f - i); };
-// speed profile along the racing line for the current car. phase: 0 accelerating, 1 at the corner limit, 2 braking.
-// Limits: lateral grip, braking and drive measured from the car's own physics (the envelope), combined with the
-// friction ellipse - the same budget the virtual driver's feet use, so following the colours with keys works.
-// This is the car's limit: no margins for any particular driver or device.
+// The flying lap estimates the limit of the car. The live guide has separate speed thresholds.
 function lapSim(out, E = envFor(VP.id)) {
   const N = RL.N, { len, kap } = RL, m = VP.m, g = VP.g;
   const simulation = isSimulation();
@@ -1491,7 +1694,7 @@ function lapSim(out, E = envFor(VP.id)) {
     for (let it = 0; it < 4; it++) {
       const rear = m * normal(v, k) * VP.a / VP.L + AIR * Math.max(0, VP.ClA) * v * v * (1 - VP.aeroF) + m * ax * VP.h / VP.L;
       force = capT * tyreMu(rear / 2) * rear * surfaceGrip();
-      ax = (force - dragF(v)) / m;
+      ax = (simulation ? force : force - dragF(v)) / m;
     }
     return force;
   };
@@ -1502,7 +1705,10 @@ function lapSim(out, E = envFor(VP.id)) {
   const driveA = (v, k) => {
     let a = 0;
     for (let it = 0; it < 3; it++) {
-      const fr = Math.max(0.3, 1 - Math.max(0, a) * VP.h / (normal(v, k) * VP.L * VP.front)), f = v * v * Math.abs(kap[k]) / (lat(v, k) * fr);
+      const tireAccel = simulation ? a + dragF(v) / m : a;
+      const frontLoad = normal(v, k) * VP.front + (simulation ? AIR * VP.ClA * v * v * VP.aeroF / m : 0);
+      const fr = Math.max(.3, 1 - Math.max(0, tireAccel) * VP.h / (VP.L * Math.max(.1, frontLoad)));
+      const f = v * v * Math.abs(kap[k]) / (lat(v, k) * fr);
       const el = Math.sqrt(Math.max(0, 1 - f * f));
       a = (Math.min(acc(v) * m + dragF(v), tracF(v, k) * el) - dragF(v)) / m;
     }
@@ -1526,17 +1732,38 @@ function lapSim(out, E = envFor(VP.id)) {
   bw[k0] = fw[k0];
   for (let q = 0; q < N; q++) { const j = (k0 - q + N) % N, k = (j - 1 + N) % N, v = bw[j];
     bw[k] = Math.min(fw[k], Math.sqrt(Math.max(0, v * v + 2 * brakeA(v, k) * distance(k)))); }
-  let t = 0; const brakePts = [], tAt = new Float64Array(N + 1);
+  let t = 0; const tAt = new Float64Array(N + 1);
   for (let k = 0; k < N; k++) {
     const v = bw[k], j = (k + 1) % N; out.v[k] = v; tAt[k] = t; t += distance(k) / Math.max(0.5, (v + bw[j]) / 2);
-    out.phase[k] = bw[k] < fw[k] - 0.05 ? 2 : (v >= vc[k] - 0.05 ? 1 : 0);
+    out.phase[k] = bw[j] < v ? 2 : (v >= vc[k] - 0.05 ? 1 : 0);
   }
   tAt[N] = t;
-  for (let k = 0; k < N; k++) if (out.phase[k] === 2 && out.phase[(k - 1 + N) % N] !== 2) brakePts.push(k);
   // brake effort along each zone (1 = the car's full braking): it tapers as cornering takes over (trail braking)
   out.brk = out.brk || new Float32Array(N);
   for (let k = 0; k < N; k++) { const j = (k + 1) % N; out.brk[k] = out.phase[k] === 2 ? clamp((bw[k] ** 2 - bw[j] ** 2) / (2 * distance(k)) / Math.max(1, brk(bw[k])), 0, 1) : 0; }
-  out.brakePts = brakePts; out.lap = t; out.tAt = tAt;
+  out.lap = t; out.tAt = tAt;
+  if (out === RL) {
+    // With the pedals up, both the wheels and the motor rotor slow with the car.
+    const rollingMass = m + (4 * J_WHEEL + J_MOTOR * VP.G ** 2) / VP.rw ** 2;
+    // At low speed, steering lock limits the measured lateral acceleration.
+    // Estimate tire grip at the speed where full lock can reach the friction limit.
+    const gripSpeed = Math.sqrt(VP.mu * g * VP.L / Math.tan(DELTA_MAX));
+    out.guide = buildGuidance(RL, {
+      track: T, vehicle: VP, slipFloor: TY.vLow, top: vcap, distanceAt: distance,
+      // The initial slope of the lateral tire curve is By × Cy per radian.
+      cornerDragFactor: m / (rollingMass * TY.By * TY.Cy),
+      lateral: (v, k) => envAt(E.lat, Math.max(v, gripSpeed)) * capacity(v, k),
+      acceleration: v => envAt(E.acc, v),
+      coast(v, k) {
+        const load = Math.max(0, m * normal(v, k) + AIR * VP.ClA * v * v);
+        return (TY.crr * load + dragF(v) + m * g * T.HD[k] * slope(k)) / rollingMass;
+      },
+      braking(v, k) {
+        const available = Math.max(0, envAt(E.brk, v) - dragF(v) / m) * capacity(v, k);
+        return prefs.assist ? .82 * available : .88 * Math.min(available, VP.keyBrakeDecel);
+      },
+    });
+  }
   return t;
 }
 // simulated lap and card stats for every car on this track
@@ -1648,7 +1875,7 @@ function refreshSim() {
 }
 
 // ribbon on the track: refresh the cues after each change to the speed profile.
-function paintLine() { if (circuit.track === T) setGuide(prefs.line); }
+function paintLine() { if (circuit.track === T) guide?.show(prefs.line); }
 
 /* ---------------------------------------------------------------- audio (off by default) */
 const AU = { ctx: null, on: false, right: new THREE.Vector3() };
@@ -1778,6 +2005,7 @@ const keys = new Map(), touchKeys = new Set();
 const driveKeys = {
   ArrowLeft: { steer: 1 }, KeyA: { steer: 1 }, ArrowRight: { steer: -1 }, KeyD: { steer: -1 },
   ArrowUp: { throttle: true }, KeyW: { throttle: true }, ArrowDown: { brake: true }, KeyS: { brake: true },
+  ShiftLeft: { fullPedal: true }, ShiftRight: { fullPedal: true },
 };
 function pressDriveKey(code, time) {
   const action = driveKeys[code];
@@ -1840,6 +2068,7 @@ addEventListener('keydown', e => {
   konami.push(c); konami = konami.slice(-10); if (konami.join() === KON.join()) { striped = !striped; stripeLivery(striped); beep(660, 0.1, 'square', 0.1); beep(990, 0.18, 'square', 0.1, 0.1); }
   if (e.repeat) return;
   if (Object.hasOwn(driveKeys, c)) pressDriveKey(c, e.timeStamp);
+  if (pendingStart) return;
   const enter = c === 'Enter' || c === 'NumpadEnter';
   if (c === 'KeyF') toggleFS(true);
   if (c === 'KeyM') setSound(!AU.on);
@@ -1896,6 +2125,7 @@ function releaseKeys() {
 addEventListener('blur', () => { releaseKeys(); setPause(true); });
 let hiddenTimer;
 function updateVisibility() {
+  schedulePreparation();
   clearTimeout(hiddenTimer);
   if (isGameVisible()) return wake();
   releaseKeys();
@@ -1968,6 +2198,7 @@ function moveFocus(panel, direction) {
   buttons[next].focus();
 }
 function padAction(a) {
+  if (pendingStart) return;
   if (G.photo) {
     if (a === 'back' || a === 'start') photo.close();
     if (a === 'left' || a === 'right') photo.orbit(a === 'left' ? .19 : -.19, 0);
@@ -2365,6 +2596,8 @@ function toggleFS(mine) {
 function onFS() {
   const on = !!fsEl(); const b = $('bFull');
   if (on && parentDoc?.fullscreenElement === window.frameElement) window.focus();
+  if (wasFS && !on && pendingStart) cancelStart();
+  schedulePreparation();
   b.innerHTML = icon(on ? FS_OUT : FS_IN); b.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen'); b.title = (on ? 'Exit full screen' : 'Full screen') + ' (F)';
   // Esc leaves full screen before the page sees the key, so treat that exit as a pause
   if (wasFS && !on && !fsMine) setPause(true);
@@ -2393,7 +2626,6 @@ function cycleCam() {
   wake();
 }
 function toggleLine() { prefs.line = !prefs.line; savePrefs(); paintLine(); refreshOpts(); if (!G.paused && G.mode !== 'title') toast('', prefs.line ? 'Racing line on' : 'Racing line off', 'n', 0.9); wake(); }
-// driver aid: keyboard and gamepad through the virtual driver (no spins from on/off keys); off = raw controls
 function toggleAid() { prefs.aid = !prefs.aid; savePrefs(); vdReset(); RAWK.d = 0; refreshOpts(); if (!G.paused && G.mode !== 'title') toast('', prefs.aid ? 'Driver aid on' : 'Driver aid off', 'n', 0.9); wake(); }
 function toggleAssist() {
   prefs.assist = !prefs.assist;
@@ -2419,6 +2651,16 @@ btn('goBtn', () => startRun()); btn('oAssist', toggleAssist); btn('oAid', toggle
 btn('bMute', () => setSound(!AU.on)); btn('bFull', () => toggleFS(true));
 btn('touchCam', cycleCam); btn('touchPause', () => setPause(true));
 btn('tGraphics', toggleGraphics); btn('oGraphics', toggleGraphics);
+for (const button of document.querySelectorAll('[data-layout]')) {
+  button.addEventListener('click', () => {
+    if (G.mode !== 'title' || prefs.layout === button.dataset.layout) return;
+    prefs.layout = button.dataset.layout;
+    savePrefs();
+    selectTrack(TRACK_ID);
+    buildTrackChoices();
+    refreshTitle();
+  });
+}
 btn('setupAssist', toggleAssist); btn('setupAid', toggleAid);
 btn('setupRain', () => {
   prefs.rain = !prefs.rain;
@@ -2472,18 +2714,22 @@ function trackOutline({ X, Y }) {
   </svg>`;
 }
 
+function buildTrackChoices() {
+  $('trackPick').innerHTML = TRACK_IDS.map(id => {
+    const track = trackDefinition(id);
+    const route = track === TD ? T : centerline(track);
+    return `<button class="btn" role="radio" data-track="${id}" title="${track.sub}">
+      ${trackOutline(route)}<span><b>${track.name}</b><small>${(route.L / 1000).toFixed(track.survey ? 3 : 2)} km</small></span></button>`;
+  }).join('');
+}
+
 function buildTitle() {
   $('carPick').innerHTML = CAR_IDS.map((id, index) => {
     const c = CARS[id];
     return `<button class="btn" role="radio" data-car="${id}" aria-keyshortcuts="${index + 1}" title="${c.name} #${c.num} (${index + 1})">
       <b>${c.name}</b><span>${c.year}</span></button>`;
   }).join('');
-  $('trackPick').innerHTML = TRACK_IDS.map(id => {
-    const track = TRACK_DEFS[id];
-    const route = id === TRACK_ID ? T : centerline(track);
-    return `<button class="btn" role="radio" data-track="${id}" title="${track.sub}">
-      ${trackOutline(route)}<span><b>${track.name}</b><small>${(route.L / 1000).toFixed(2)} km</small></span></button>`;
-  }).join('');
+  buildTrackChoices();
   $('carPick').addEventListener('click', e => {
     const button = e.target.closest('[data-car]');
     if (!button) return;
@@ -2505,7 +2751,7 @@ function buildTitle() {
 }
 
 function selectTrack(id) {
-  if (id === TRACK_ID) return;
+  if (trackDefinition(id) === TD) return;
   loadLayout(id);
   prefs.track = TRACK_ID;
   savePrefs();
@@ -2568,6 +2814,10 @@ function refreshTitle() {
 }
 
 function refreshOpts() {
+  if (G.mode === 'title') schedulePreparation();
+  for (const button of document.querySelectorAll('[data-layout]')) {
+    button.setAttribute('aria-pressed', button.dataset.layout === prefs.layout);
+  }
   for (const button of document.querySelectorAll('[data-handling]')) {
     button.setAttribute('aria-pressed', button.dataset.handling === prefs.handling);
   }
@@ -2625,27 +2875,152 @@ function releaseRenderTargets() {
   skippedTime = 0;
   reflections.release();
 }
-function prepareRun() {
-  document.body.classList.remove('clean-view');
-  reflections.reset();
+function selectWeather() {
   const raining = prefs.handling === 'damp' && prefs.rain;
   if (surfaces.rain !== raining) {
     surfaces.rain = raining;
-    modelChanged = true;
+    queueCar();
   }
-  if (modelChanged || !circuitReady()) {
+}
+function prepareScenePart() {
+  if (!matchesSelection()) circuitParts = assembleCircuit();
+  if (circuitParts) {
+    if (circuitParts.next().done) circuitParts = null;
+  } else if (carParts) {
+    const part = carParts.next();
+    if (part.done) {
+      carParts = null;
+      rebuildCar(part.value);
+    }
+  }
+}
+function sceneReady() {
+  return !carParts && !circuitParts && matchesSelection();
+}
+let prepareTimer, prepareFrame, pendingStart;
+// A scroll past the arcade must not allocate the full scene.
+function menuActive() {
+  return !!fsEl() || (!!parentDoc && document.hasFocus());
+}
+function standaloneMenu() {
+  return window === window.parent && document.hasFocus();
+}
+addEventListener('focus', schedulePreparation);
+addEventListener('blur', schedulePreparation);
+function cancelStart() {
+  pendingStart = null;
+  $('title').removeAttribute('aria-busy');
+  releaseKeys();
+}
+function schedulePreparation() {
+  clearTimeout(prepareTimer);
+  cancelAnimationFrame(prepareFrame);
+  const visible = isGameVisible(), selected = menuActive();
+  surfaces.setVisible(visible && (G.mode !== 'title' || selected));
+  if (pendingStart && (!visible || !selected)) cancelStart();
+  if (!visible || G.mode !== 'title') return;
+  // A direct visit has no arcade tab. Wait for a pause in the menu before the first upload.
+  if (!selected) {
+    if (standaloneMenu()) prepareTimer = setTimeout(prepareMenuFrame, 1000);
+    return;
+  }
+  selectWeather();
+  if (pendingStart) {
+    prepareFrame = requestAnimationFrame(prepareMenuFrame);
+    return;
+  }
+  // Let the driver browse the cars and tracks before we build one.
+  if (!sceneReady() || !optics.prepared) prepareTimer = setTimeout(prepareMenuFrame, 350);
+}
+function prepareMenuFrame() {
+  if (G.mode !== 'title' || !isGameVisible()) return;
+  if (!menuActive()) {
+    if (!standaloneMenu()) return;
+    selectWeather();
+    surfaces.setVisible(true);
+  }
+  if (!sceneReady()) {
+    prepareScenePart();
+    prepareFrame = requestAnimationFrame(prepareMenuFrame);
+  } else if (pendingStart) {
+    const start = pendingStart;
+    pendingStart = null;
+    enterRun(start);
+  } else if (surfaces.probe.image.width > 1) {
+    prepareShaders();
+    if (!optics.prepared) prepareFrame = requestAnimationFrame(prepareMenuFrame);
+    else if (menuActive() && renderer.extensions.has('EXT_color_buffer_float')) {
+      prepareFrame = requestAnimationFrame(prepareCarBuffers);
+    }
+  }
+}
+function prepareShaders() {
+  if (!scene.environment) circuitLight.update(camera, car3.g.position);
+  optics.prepare(scene);
+}
+function canPrepareBuffers() {
+  return G.mode === 'title' && !pendingStart && isGameVisible() && menuActive() && sceneReady() && optics.prepared;
+}
+// The first draw uploads the vertex buffers and links the shadow shaders. Use two small targets on separate frames.
+function prepareCarBuffers() {
+  if (!canPrepareBuffers()) return;
+  if (surfaces.decoding) {
+    prepareFrame = requestAnimationFrame(prepareCarBuffers);
+    return;
+  }
+  try {
+    carShadow.draw(car3, circuitLight.sun, 32, floodlights);
+  } finally {
+    carShadow.release();
+  }
+  prepareFrame = requestAnimationFrame(prepareCircuitBuffers);
+}
+function prepareCircuitBuffers() {
+  if (!canPrepareBuffers()) return;
+  const view = camera.clone();
+  view.position.set(-3, 1.8, 4).add(car3.g.position);
+  view.lookAt(car3.g.position);
+  const target = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType });
+  const previous = renderer.getRenderTarget();
+  const { autoUpdate, needsUpdate } = renderer.shadowMap;
+  try {
+    circuitLight.update(view, car3.g.position, 32);
+    renderer.shadowMap.needsUpdate = true;
+    renderer.setRenderTarget(target);
+    renderer.render(scene, view);
+  } finally {
+    renderer.setRenderTarget(previous);
+    renderer.shadowMap.autoUpdate = autoUpdate;
+    renderer.shadowMap.needsUpdate = needsUpdate;
+    target.dispose();
+    circuitLight.release();
+  }
+}
+function prepareRun(start) {
+  if (pendingStart) return;
+  document.body.classList.remove('clean-view');
+  reflections.reset();
+  releaseKeys();
+  selectWeather();
+  // A restart can reuse a pending race frame. Only a start from the menu needs the load screen.
+  if (G.mode === 'title') {
     $('loadStatus').textContent = 'Preparing ' + TD.name + ' · ' + VP.name;
     $('title').setAttribute('aria-busy', 'true');
+    if (menuActive() && !sceneReady()) {
+      pendingStart = start;
+      schedulePreparation();
+      return;
+    }
   }
+  while (!sceneReady()) prepareScenePart();
+  enterRun(start);
+}
+function enterRun(start) {
+  surfaces.setVisible(isGameVisible());
   sizeDrawingBuffer();
-  prepareCircuit();
-  if (modelChanged) {
-    rebuildCar();
-    modelChanged = false;
-  }
+  const raining = surfaces.rain;
   car3.ride.reset();
   driverMotion.reset();
-  releaseKeys();
   skid.clear(); spray.clear();
   wetRoad?.clear();
   for (const group of scene.children) {
@@ -2659,6 +3034,7 @@ function prepareRun() {
   $('toast').style.opacity = $('warn').style.opacity = 0;
   dg('bestTxt', fmt(store.bestLap));
   show('delta', false);
+  start();
 }
 function replayCar(trace) {
   const road = isSimulation() ? elevation : null;
@@ -2680,7 +3056,7 @@ const photo = createPhotoMode({
 function openPhoto() {
   playAfterPhoto = replay && !replay.paused;
   setPause(true);
-  setGuide(false);
+  guide.show(false);
   G.photo = photo.open('Berkeley-' + VP.id.toUpperCase() + '-' + TRACK_ID + '-' + G.t.toFixed(3) + '.png');
 }
 function pauseReplay(paused) {
@@ -2772,7 +3148,9 @@ function reviewLaps(index, distance = 0) {
   });
 }
 function watchLap(trace, label) {
-  prepareRun();
+  prepareRun(() => beginReplay(trace, label));
+}
+function beginReplay(trace, label) {
   replay = replayCar(trace);
   coneMotion?.reset(trace, replay.duration);
   replay.manualView = replayCameras[0];
@@ -2785,7 +3163,7 @@ function watchLap(trace, label) {
   $('replayTime').value = 0;
   $('replayLength').textContent = fmt(replay.duration);
   $('touchCam').title = cameraView(G) + ' · Change camera (C)';
-  setGuide(false);
+  guide.show(false);
   setGantry(0);
   $('lapTxt').textContent = label;
   $('curTime').className = 'dg';
@@ -2799,8 +3177,11 @@ function watchLap(trace, label) {
 }
 function startRun() {
   syncRecord();
-  prepareRun();
+  prepareRun(beginCountdown);
+}
+function beginCountdown() {
   coneMotion?.reset();
+  paintLine();
   vdReset(); RAWK.d = 0;
   FFB.prevTime = null;
   acc = 0;
@@ -2841,7 +3222,14 @@ function toast(big, small, kind, dur = 1.6, color) {
   dg('toastBig', big); $('toastBig').style.color = color || 'var(--cream)';
   $('toastSmall').textContent = small || ''; $('toastSmall').className = 'chip ' + (kind || 'n'); G.toastT = dur;
 }
-function warn() { G.warnT = 1.8; }
+function invalidateLap(message) {
+  if (!G.valid) return;
+  G.valid = false;
+  $('curTime').classList.add('x');
+  $('warn').textContent = message;
+  G.warnT = 1.8;
+  beep(180, 0.3, 'square', 0.08);
+}
 
 function onSector(i, tCross) {
   syncRecord();
@@ -2908,7 +3296,7 @@ function showResults() {
   $('resBig').textContent = fmt(G.runBest);
   if (anyPB) $('resBig').insertAdjacentHTML('beforeend', '<span class="tag">New best</span>');
   const simTxt = G.runBest != null ? (G.prevBest == null ? '' : ' · ') + 'Sim <b>' + fmt(RL.lap) + '</b> ' + fmtD(G.runBest - RL.lap) : '';
-  $('resSub').innerHTML = (G.runBest == null ? 'Cut a corner and the lap does not count.'
+  $('resSub').innerHTML = (G.runBest == null ? 'Stay on the circuit for a valid lap.'
     : G.prevBest == null ? ''
     : anyPB ? 'Was <b>' + fmt(G.prevBest) + '</b> ' + fmtD(G.runBest - G.prevBest)
     : 'Best <b>' + fmt(G.prevBest) + '</b> ' + fmtD(G.runBest - G.prevBest)) + simTxt;
@@ -2954,6 +3342,7 @@ addEventListener('resize', resize);
 canvas.addEventListener('webglcontextlost', event => {
   event.preventDefault();
   showGraphicsError('Graphics interrupted', 'Wait for the display to return. If this message stays on the screen, reload the page.');
+  schedulePreparation();
   releaseKeys();
   playAfterPhoto = false;
   setPause(true);
@@ -2968,6 +3357,7 @@ canvas.addEventListener('webglcontextlost', event => {
 });
 canvas.addEventListener('webglcontextrestored', () => {
   graphicsMessage.close();
+  schedulePreparation();
   resize();
 });
 // The observer inside the arcade frame measures visibility in the top page.
@@ -2981,7 +3371,7 @@ if ('IntersectionObserver' in window) {
 function inputs(dt, remaining = 1) {
   if (G.mode !== 'racing') return { thr: 0, brakeOnly: true, brake: G.mode === 'done' ? 0.35 : 0, delta: G.mode === 'done' ? clamp(-car.d * 0.05 - wrapA(car.psi - Math.atan2(T.TY[car.idx], T.TX[car.idx])) * 1.2, -1, 1) * 0.25 : 0 };
   let ks = Number(touchKeys.has('ArrowLeft')) - Number(touchKeys.has('ArrowRight'));
-  let kt = touchKeys.has('ArrowUp'), kb = touchKeys.has('ArrowDown');
+  let kt = touchKeys.has('ArrowUp'), kb = touchKeys.has('ArrowDown'), fullPedal = false;
   if (ks) RAWK.keyboard = false;
   // Map order gives the last steering key priority until the driver releases it.
   for (const [code, key] of keys) {
@@ -2993,6 +3383,7 @@ function inputs(dt, remaining = 1) {
     }
     if (key.throttle) kt = true;
     if (key.brake) kb = true;
+    if (key.fullPedal) fullPedal = true;
     key.start = null;
     if (key.steps) {
       key.applied = true;
@@ -3010,11 +3401,22 @@ function inputs(dt, remaining = 1) {
     if (isSimulation()) demand.reversePedal = it.thr ? 0 : it.brake;
     return demand;
   }
-  // raw (default): no driver model. Keys steer through keySteer (speed-sensitive, below); throttle and brake are
-  // on or off. A stick maps straight to lock.
   if (digital) {
     const steer = RAWK.keyboard ? keyboardSteer : keySteer;
-    RAWK.d = steer(RAWK.d, ks, Math.hypot(car.vx, car.vy), dt);
+    const speed = Math.hypot(car.vx, car.vy);
+    RAWK.d = steer(RAWK.d, ks, speed, dt);
+    if (!prefs.assist && !fullPedal) {
+      // Keep the same time to press the pedal through its shorter travel on grass.
+      // Use the rear tire with more grass contact. Shift retains full pedal travel.
+      const grass = Math.max(car.off[2], car.off[3]);
+      const available = Math.max(1, motorForce(speed));
+      const force = lerp(VP.keyDriveForce, VP.keyGrassForce, grass);
+      const travel = lerp(1, Math.min(1, VP.keyGrassForce / available), grass);
+      const thr = kt ? Math.min(1, car.thr + travel * dt / .30, force / available) : 0;
+      const brake = kb ? Math.min(1, car.brk + 3 * dt, VP.keyBrakeDecel * VP.m * VP.rw / VP.Tbw) : 0;
+      const reversePedal = kb ? Math.min(1, force * VP.rw / VP.reverseTorque) : 0;
+      return { delta: RAWK.d, thr, brake, reversePedal };
+    }
     return { delta: RAWK.d, thr: kt ? 1 : 0, brake: kb ? 1 : 0 };
   }
   RAWK.keyboard = false;
@@ -3031,16 +3433,17 @@ function keyLock(v) {
 function keySteer(d, key, v, dt) {
   const beta = Math.atan2(car.vy, Math.max(Math.abs(car.vx), 0.5)), lock = keyLock(v);
   const lim = Math.min(DELTA_MAX, lock + (v > 3 && key * beta > 0 ? Math.abs(beta) : 0));
-  // A slower input at speed on damp asphalt reduces abrupt load transfer under braking.
-  const turnTime = v <= 15 ? .3 : prefs.handling === 'damp' ? .55 : .45;
+  // Blend the steering rates so a held key does not change gain abruptly during braking.
+  const turnTime = isSimulation()
+    ? lerp(.3, prefs.handling === 'damp' ? .55 : .45, smooth(12, 16, v))
+    : v <= 15 ? .3 : .45;
   const tgt = key * lim, back = Math.abs(tgt) < Math.abs(d) || tgt * d < 0;
   const rate = clamp(lock / turnTime, .2, 1.4) * (back ? 2.5 : 1);
   return d + clamp(tgt - d, -rate * dt, rate * dt);
 }
 function keyboardSteer(d, key, v, dt) {
   if (!d && !key) return 0;
-  // Double the initial rate. The reciprocal of this curve averages one over the first 35% of lock.
-  // A held key thus keeps its time to full lock.
+  // Start a tap immediately. The base curve preserves the time to 35% of lock.
   const fraction = Math.min(1, Math.abs(d) / (.35 * keyLock(v)));
   let rate = 1 / (1 - .5 * (1 - fraction) * (1 - 3 * fraction));
   // Keep short corrections precise. Reverse faster after a sustained turn at speed.
@@ -3052,6 +3455,13 @@ function keyboardSteer(d, key, v, dt) {
   } else {
     RAWK.holdSeconds = d && RAWK.returnTime === 0 ? RAWK.holdSeconds + dt : dt;
     RAWK.returnTime = 0;
+    if (isSimulation()) {
+      // A short correction can use up the front grip under braking.
+      // Damp already has a slower steering rate at these speeds.
+      const correction = 1 - smooth(.15, .25, RAWK.holdSeconds);
+      const braking = prefs.handling === 'simulation' ? smooth(11, 21, v) * smooth(0, .15, car.brk) : 0;
+      rate *= 1 - .5 * Math.max(smooth(20, 30, v), braking) * correction;
+    }
   }
   return keySteer(d, key, v, dt * rate);
 }
@@ -3067,11 +3477,13 @@ function simulate(dt) {
   // A line crossing ends one trace and starts the next in the same physics step.
   const crossed = prevS > T.L - 40 && s < 40 && (G.lap === 0 || (G.s1 && G.s2));
   if (G.lap >= 1) {
+    if (car.pit?.separate) invalidateLap('Pit lane · Lap invalid');
     recordDistance(G.rec, prevS, crossed ? s + T.L : s, G.t - G.lapStart, dt, previous, car, GRID, T.L);
   }
   if (crossed) {
     const f = (T.L - prevS) / (s + T.L - prevS);
     onLine(prevT + dt * f, dt);
+    if (G.mode === 'racing' && car.pit?.separate) invalidateLap('Pit lane · Lap invalid');
     if (G.mode === 'racing') recordDistance(G.rec, prevS - T.L, s, G.t - G.lapStart, dt, previous, car, GRID, T.L);
   }
   if (G.lap >= 1 && G.mode === 'racing') {
@@ -3080,15 +3492,27 @@ function simulate(dt) {
     if (G.s1 && !G.s2 && prevS < T.sectors[1] && s >= T.sectors[1] && s - prevS < 20) { G.s2 = true; onSector(1, prevT + dt * (T.sectors[1] - prevS) / (s - prevS)); }
     // corner cutting: all four wheels off on the inside of a corner
     const k = T.K[car.idx];
-    if (car.allOff && Math.abs(k) > 1 / 160 && Math.sign(car.d) === Math.sign(k)) { G.cutT += dt; if (G.cutT > 0.25 && G.valid) { G.valid = false; $('curTime').classList.add('x'); warn(); beep(180, 0.3, 'square', 0.08); } }
+    if (car.allOff && Math.abs(k) > 1 / 160 && Math.sign(car.d) === Math.sign(k)) {
+      G.cutT += dt;
+      if (G.cutT > .25) invalidateLap('Lap invalid');
+    }
     G.recorder.sample(previous, car, lt, dt);
   }
 }
 
 /* The loop only runs while something moves. Paused, results, hidden or scrolled-away: it draws one
    frame for the new state and then stops requesting frames until wake() is called. */
-let rafId = 0, lastDraw = 0;
+let rafId = 0;
 function firstFrame(now) {
+  // A draw before the shader links can block the browser even after the last image loads.
+  if (menuActive() && isGameVisible() && now - lastT < 1250) {
+    const canCompile = surfaces.probe.image.width > 1;
+    if (canCompile && !optics.prepared) prepareShaders();
+    if (surfaces.decoding || (canCompile && !optics.prepared)) {
+      rafId = requestAnimationFrame(firstFrame);
+      return;
+    }
+  }
   $('title').removeAttribute('aria-busy');
   lastT = now;
   tick(now);
@@ -3098,9 +3522,11 @@ function wake() {
   G.dirty = true;
   if (!rafId) {
     lastT = performance.now();
-    // Show the selected car and circuit before the GPU compiles the first frame.
+    // A cold start needs one frame to show the selected car and circuit before compilation.
     if ($('title').hasAttribute('aria-busy')) {
-      rafId = requestAnimationFrame(() => { rafId = requestAnimationFrame(firstFrame); });
+      rafId = optics.prepared && !surfaces.decoding
+        ? requestAnimationFrame(firstFrame)
+        : requestAnimationFrame(() => { rafId = requestAnimationFrame(firstFrame); });
     } else rafId = requestAnimationFrame(tick);
   }
 }
@@ -3112,6 +3538,9 @@ function tick(now) {
   if (moving) rafId = requestAnimationFrame(tick);
   else if (!G.dirty) return;
   const ms = Math.max(0, now - lastT);
+  // An uncapped browser can call us thousands of times per second while the GPU is busy.
+  // Keep lastT so the next update includes the full interval.
+  if (moving && skippedTime > 0 && ms < 1 && !G.dirty) return;
   const frameStart = performance.now();
   if (moving && G.mode !== 'countdown' && !G.dirty && !prefs.ultra) {
     if (resolution.sample(ms, frameWorkMs, skippedTime > 0)) resize();
@@ -3119,7 +3548,6 @@ function tick(now) {
   const dt = Math.min(ms / 1000, MAX_FRAME_SECONDS) * (replay ? replay.rate : 1);
   lastT = now;
   let refresh = G.dirty || !G.camInit;
-  const previousLights = G.cdLights;
   G.dirty = false;
   ffbUpdate(now);
   if (replay) {
@@ -3169,13 +3597,12 @@ function tick(now) {
   if (running) {
     if (car.impact > 0) {
       G.shake = Math.min(1.2, G.shake + car.impact * 0.06); noiseHit(Math.min(0.5, car.impact * 0.04), 0.35, 900); noiseHit(Math.min(0.3, car.impact * 0.03), 0.12, 4000, 0, 'highpass');
-      spray.impact(car, trackH(car.s));
+      spray.impact(car, car.pit?.h ?? trackH(car.s));
       padRumble(Math.min(1, car.impact * 0.08), 180);
       car.impact = 0;
     }
     const kerbN = car.kerb.reduce((a, b) => a + b, 0), offN = car.off.reduce((a, b) => a + b, 0);
-    if (kerbN && v > 5) G.shake = Math.max(G.shake, 0.06 + v * 0.002);
-    if (offN && v > 5) G.shake = Math.max(G.shake, 0.08);
+    if (v > 5) G.shake = Math.max(G.shake, (0.06 + v * 0.002) * Math.min(1, kerbN), 0.08 * Math.min(1, offN));
     if (G.lap >= 1 && G.mode === 'racing') {
       const lt = G.t - G.lapStart; dg('curTime', fmt(lt));
       // live gap to the best lap at this point of the track, refreshed ten times a second so it can be read
@@ -3192,10 +3619,9 @@ function tick(now) {
     }
   }
 
-  // Keep input and timing active while the flags and foliage move between light changes.
+  // The simulation holds the car on the grid. Original handling can move it on a grade.
   const waiting = G.mode === 'countdown';
-  if (waiting && !refresh && previousLights === G.cdLights && !G.toastT && now - lastDraw < 80) return;
-  lastDraw = now;
+  const parked = waiting && isSimulation() && !refresh;
   renderer.shadowMap.autoUpdate = !waiting;
   if (refresh) renderer.shadowMap.needsUpdate = true;
 
@@ -3213,15 +3639,7 @@ function tick(now) {
   }
   if (moving) spray.update(dt, car3.g.position, circuitLight.lightSpray);
   const view = cameraView(G);
-  const driverView = view === 'Driver';
-  const onboard = driverView || view === 'Onboard';
-  car3.helm.visible = !driverView;
   const head = driverMotion.update(T, subject, frameTime);
-  poseDriver(car3, subject.delta, head);
-  car3.updateBlink?.(subject, frameTime);
-  car3.torso.forEach(o => o.visible = !driverView);
-  if (onboard || view === 'Orbit' || G.photo) updateDash(car3, v * 3.6, subject.rpm, { timeMs: G.t * 1000, throttle: subject.thr, brake: subject.brk, reverse: subject.rev });
-  car3.tsal.material.emissiveIntensity = (G.mode === 'racing' || replay) && G.t % .25 < .125 ? 4 : 0;
   const cut = updateRaceCamera(G, subject, car3, moving ? dt : 0, head);
   if (AU.on) {
     if (moving && G.mode !== 'results') AU.vehicle.update(subject, view, camera.position, T.L, prefs.handling, {
@@ -3244,13 +3662,16 @@ function tick(now) {
     ghost3.ghostMaterial.opacity = clamp((dist - 2) / 10, .06, .34) * near;
   }
   Tm.carPosition.copy(car3.g.position);
-  updateFlags(Tm.flags, frameTime);
 
   const shadowSize = prefs.ultra ? Math.min(4096, renderer.capabilities.maxTextureSize) : shadow;
   circuitLight.update(camera, car3.g.position, shadowSize);
+  if (circuit.range) circuit.range.visible = surfaces.relief.image.width > 1;
   if (rain) scene.fog.density *= 1.14;
   rain?.update(camera, { time: frameTime, speed: v, height: canvas.height, quality, view, lightSpray: circuitLight.lightSpray });
-  updateInstruments(subject, gpos, v * 3.6);
+  if (!parked) {
+    const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t) : null;
+    updateInstruments(subject, gpos, v * 3.6, cue, PAD.kind);
+  }
   if (G.toastT > 0) {
     G.toastT -= running ? dt : 0;
     $('toast').style.opacity = clamp(G.toastT * 3, 0, 1);
@@ -3260,15 +3681,26 @@ function tick(now) {
     $('warn').style.opacity = clamp(G.warnT * 3, 0, 1);
   }
   // Keep the physics, camera, and instruments current while the GPU completes earlier frames.
-  if (!moving || waiting) gpuQueue.reset();
+  if (!moving) gpuQueue.reset();
   else if (gpuQueue.full()) {
     // A camera cut can occur between two completed frames.
     if (refresh || cut) optics.resetShutter();
     skippedTime += dt;
     return;
   }
+  // The camera follows head motion on every step. Only a new image needs the suit and steering display.
+  const driverView = view === 'Driver';
+  car3.helm.visible = !driverView;
+  poseDriver(car3, subject.delta, head);
+  car3.updateBlink?.(subject, frameTime);
+  car3.torso.forEach(o => o.visible = !driverView);
+  if (driverView || view === 'Onboard' || view === 'Orbit' || G.photo) {
+    updateDash(car3, v * 3.6, subject.rpm, { timeMs: G.t * 1000, throttle: subject.thr, brake: subject.brk, reverse: subject.rev });
+  }
+  car3.tsal.material.emissiveIntensity = (G.mode === 'racing' || replay) && G.t % .25 < .125 ? 4 : 0;
   const shadowDetail = prefs.ultra ? 2048 : quality === 0 ? 1024 : 0;
-  carShadow.draw(scene, car3, circuitLight.sun, shadowDetail, floodlights);
+  // A skipped frame can contain the first pose after a restart or a graphics reset.
+  if (!parked || skippedTime) carShadow.draw(car3, circuitLight.sun, shadowDetail, floodlights);
   const focus = view === 'Orbit' || view === 'Trackside' ? camera.position.distanceTo(car3.g.position) : 0;
   // Keep braking points and the edge of the road clear while the driver steers.
   const exposureInterval = replay && !refresh && !cut ? dt + skippedTime : 0;
@@ -3277,13 +3709,13 @@ function tick(now) {
   updateContact(car3.g, VP, car3.wheels[1]);
   const beforeDraw = renderer.info.render.frame;
   renderer.render(scene, camera);
-  if (moving && !waiting) {
+  if (moving) {
     if (renderer.info.render.frame !== beforeDraw) gpuQueue.submit();
     frameWorkMs = performance.now() - frameStart;
   }
   if (G.photo) {
     const tracking = G.photo.seconds && optics.canFocus ? trackVehicle(car3, subject, () => {
-      carShadow.draw(scene, car3, circuitLight.sun, shadowDetail, floodlights);
+      carShadow.draw(car3, circuitLight.sun, shadowDetail, floodlights);
       updateContact(car3.g, VP, car3.wheels[1]);
     }) : null;
     photo.develop(scene, tracking);

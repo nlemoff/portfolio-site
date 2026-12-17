@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { curbProfile, pavedHeight, roadProfile, surfaceHeight, tireLoads, tireSurface } from '../../public/games/racing/road.js';
+import { createModel } from '../../art/racing_tables.mjs';
+import { curbProfile, grassHeight, pavedHeight, roadProfile, shoulderScale, surfaceHeight, tireLoads, tireSurface } from '../../public/games/racing/road.js';
 
 const g = 9.81;
 function straight(grades) {
@@ -105,6 +106,20 @@ test('A wheel follows the visible triangle when the centerline projection stops 
   near(surfaceHeight(circuit, projection, -2.5, 4), 1.02);
 });
 
+test('The first surface wins a tie at a cell boundary', () => {
+  const index = { array: new Uint16Array([0,1,2, 1,3,2]) };
+  function strip(start, end) {
+    const position = { array: new Float32Array([-8,start,0, -8,end,4, -4,start,0, -4,end,4]) };
+    return { geometry: { attributes: { position }, index } };
+  }
+  const meshes = { Asphalt: strip(1, 1), Curb: strip(2, 1), Apron: strip(2, 1) };
+  const scene = { getObjectByName: name => meshes[name] };
+  assert.equal(tireSurface(scene, -4, -4), 'road');
+  assert.equal(tireSurface(scene, -4, -2), 'curb');
+  assert.equal(pavedHeight(scene, -4, -2), 1.5);
+  assert.equal(tireSurface(scene, -3.999, -2), null);
+});
+
 test('The tire uses the visible surface where the apron covers the grass', () => {
   function triangle(x, height, width = 1) {
     const position = { array: new Float32Array([x,height,0, x,height,1, x+width,height,0]) };
@@ -125,4 +140,32 @@ test('The tire uses the visible surface where the apron covers the grass', () =>
   assert.ok(Math.abs(pavedHeight(scene, 1.25, -.1) - .02) < 1e-6);
   assert.equal(pavedHeight(scene, 2.25, -.1), null);
   assert.equal(pavedHeight(scene, 1.25, .1), null);
+  assert.equal(grassHeight(scene, 2.25, -.1), 0);
+  assert.equal(grassHeight(scene, 1.25, -.1), null);
+  assert.equal(grassHeight(scene, 1.25, .1), null);
+});
+
+test('The shoulder tapers on both approaches to each tight Michigan bend', () => {
+  const model = createModel();
+  model.loadLayout('michigan');
+  const { track } = model;
+  const circuit = { track, halfWidth: 2.5, kerbWidth: .625, wallAt: track.edges.wallAt };
+  for (const [side, start, end] of [[-1, 69, 70], [1, 183, 184]]) {
+    const scale = shoulderScale(circuit, side);
+    for (const [apex, step] of [[start, -1], [end, 1]]) {
+      const adjacent = scale[apex + step];
+      assert.ok(scale[apex] < adjacent && adjacent < scale[apex + 2 * step]);
+      assert.ok(adjacent - scale[apex] < .15);
+    }
+  }
+});
+
+test('The outer strip stays inside the narrow apron at Spa', () => {
+  const track = { N: 2, kerb: [1, 1], K: [0, 0] };
+  const circuit = { track, halfWidth: 4, kerbWidth: 1, curb: curbProfile(1), trackH: () => 0, wallAt: () => 5.4 };
+  const height = d => surfaceHeight(circuit, { s: 0, d, i0: 0, t: 0 });
+  near(height(5), .023);
+  near(height(5.02), .019);
+  near(height(5.04), .015);
+  near(height(5.06), .0125);
 });

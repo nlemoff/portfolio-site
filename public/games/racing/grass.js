@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { prepareWind, randomSequence } from './graphics.js';
-import { surfaceHeight, tireSurface } from './road.js';
+import { grassHeight } from './road.js';
 import { uploadPlacements } from './scenery.js';
 
 const { lerp, pingpong } = THREE.MathUtils;
@@ -174,7 +174,7 @@ export function plantGrass(circuit) {
   const random = randomSequence(927 + N);
   const verge = scene.getObjectByName('Verge');
   const { shoulder } = verge.geometry.attributes;
-  const stride = shoulder.count / (2 * (N + 1));
+  const stride = verge.geometry.userData.sectionSize;
   const sample = vergeSampler(verge.geometry, stride);
   // Leave a narrow gap for the worn soil along the actual apron or shoulder.
   const edge = row => halfWidth + shoulder.getZ(row) - shoulder.getX(row) + .12 + .34 * shoulder.getY(row);
@@ -185,9 +185,9 @@ export function plantGrass(circuit) {
   const point = new THREE.Vector3();
   function unsupported(root) {
     point.copy(root).applyMatrix4(blade.matrix);
-    const x = point.x, y = -point.z;
-    if (tireSurface(scene, x, y) !== 'grass') return true;
-    const depth = surfaceHeight(circuit, null, x, y) - point.y;
+    const height = grassHeight(scene, point.x, -point.z);
+    if (height === null) return true;
+    const depth = height - point.y;
     return depth < 0 || depth > 2 * rootDepth;
   }
   const patches = [], samples = Math.ceil(15 / ds), perSide = 31;
@@ -203,6 +203,7 @@ export function plantGrass(circuit) {
       // Below a 20-meter radius, the apron can cross the verge or two sides of a hairpin can overlap.
       const tight = kerb[i] && kerb[j] && Math.max(Math.abs(K[i]), Math.abs(K[j])) > 1 / 20;
       for (const side of [-1, 1]) {
+        if (track.pit?.side === side && track.pit.open[i]) continue;
         const row = (i + (side > 0 ? N + 1 : 0)) * stride;
         const startEdge = edge(row), endEdge = edge(row + stride);
         const width = Math.min(wallAt(i, side) - startEdge, wallAt(j, side) - endEdge) - .25;

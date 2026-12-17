@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { wallMaterial } from './circuit.js';
+import { addFlag } from './flags.js';
 import { batchParts, canvasTex, randomSequence } from './graphics.js';
 import { addGarageEquipment, addPaddockEquipment } from './garage.js';
 import { buildMarshalPosts } from './marshal.js';
 import { buildMichiganEvent } from './michigan-event.js';
+import { seatParabolica } from './parabolica.js';
 import { createSpectators } from './spectators.js';
 
 const navy = '#101c32', amber = '#ffc436', white = '#f8f7ef';
@@ -13,6 +15,14 @@ const venueStyles = {
   monza:     { base: '#174939', stripe: '#cc2e38', trim: white,     sections: 9, towerX: -3 },
   donington: { base: '#203e66', stripe: '#c12437', trim: white,     sections: 6, towerX: -22 },
   michigan:  { base: navy,      stripe: amber,     trim: '#487bb3' },
+};
+
+// Front center in meters from the finish and lateral slope (© OpenStreetMap contributors, ODbL).
+// Donington has no mapped grandstand along this straight. Place the seats opposite the pits.
+const grandstandFront = {
+  spa:       [58.7, -.0038],
+  monza:     [150.345, .01383],
+  donington: [60, 0],
 };
 
 function flagCloth(bg, fg) {
@@ -32,44 +42,6 @@ function flagCloth(bg, fg) {
     c.strokeRect(14, 5, w - 19, h - 10);
   });
   return new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide });
-}
-
-function flag(group, state, material, x, y, z) {
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.43, 32, 6), material);
-  cloth.name = 'Team flag';
-  cloth.position.set(x + 1.25, y, z);
-  cloth.userData.moving = true;
-  group.add(cloth);
-  state.flags.push(cloth);
-}
-
-// Waves travel away from the pole. Integrate the angle of each fold to keep the fabric length constant.
-export function updateFlags(flags, time) {
-  for (let i = 0; i < flags.length; i++) {
-    const geometry = flags[i].geometry;
-    const { position } = geometry.attributes;
-    const { width, height, widthSegments: columns, heightSegments: rows } = geometry.parameters;
-    const spacing = width / columns;
-    const phase = 5.3 * time + i * .72;
-    const gust = .52 + .12 * Math.sin(2.1 * time - i);
-    for (let row = 0; row <= rows; row++) {
-      const v = row / rows;
-      let x = -width / 2, y = (.5 - v) * height, z = 0;
-      for (let column = 1; column <= columns; column++) {
-        const u = (column - .5) / columns;
-        const wave = 8.7 * u - phase + .58 * v;
-        const yaw = gust * Math.sin(wave) + .22 * u * Math.sin(2.6 * wave - 1.8 * v);
-        const drop = u * (.095 + .085 * Math.cos(wave));
-        const span = spacing * Math.cos(drop);
-        x += span * Math.cos(yaw);
-        y -= spacing * Math.sin(drop);
-        z += span * Math.sin(yaw);
-        position.setXYZ(row * (columns + 1) + column, x, y, z);
-      }
-    }
-    position.needsUpdate = true;
-    geometry.computeVertexNormals();
-  }
 }
 
 function fascia(name, style, width = 1024) {
@@ -140,8 +112,8 @@ function cropPanel(mesh, start, end, bottom = 0, top = 1) {
 }
 
 // Give the long walls and the end walls the same panel spacing.
-function tileFaces(mesh, tileWidth, tileHeight) {
-  mesh.geometry = mesh.geometry.clone();
+function tileFaces(mesh, tileWidth, tileHeight, segments = []) {
+  mesh.geometry = new THREE.BoxGeometry(1, 1, 1, ...segments);
   const { normal, uv } = mesh.geometry.attributes;
   const { x, y, z } = mesh.scale;
   for (let i = 0; i < uv.count; i++) {
@@ -171,19 +143,81 @@ function startSignals(lit) {
   return material;
 }
 
-function finishBridge({ scene, trackId, wallAt, land, name }, state, materials) {
+function pitExitSignal({ scene, track }, { black }) {
+  const { exit, rows, side } = track.pit;
+  const row = rows.findLast(r => r.s <= exit - 1);
+  const offset = -side * (row.inside + .29);
+  const group = new THREE.Group();
+  group.name = 'Pit exit signal';
+  group.position.set(row.x + offset * row.nx, row.h, -row.y - offset * row.ny);
+  group.rotation.y = Math.atan2(-row.ny, -row.nx) - side * .14;
+  const { box, panel } = construction(group);
+  box(black, .10, 2.55, .10, 0, 1.2, -.12);
+  box(black, .38, .065, .3, 0, .94, -.12);
+  box(black, .48, .90, .19, 0, 2.07, .026);
+  const hood = new THREE.CylinderGeometry(.173, .184, .16, 36, 1, true, .38 * Math.PI, 1.24 * Math.PI);
+  for (const y of [1.86, 2.28]) {
+    const shade = new THREE.Mesh(hood, black);
+    shade.position.set(0, y, .20);
+    shade.rotation.x = Math.PI / 2;
+    group.add(shade);
+  }
+  // The exit stays open during the time trial. Resolve the diode pattern at close range.
+  const map = canvasTex(192, 384, c => {
+    c.fillStyle = '#11161a';
+    c.fillRect(0, 0, 192, 384);
+    for (const y of [96, 288]) {
+      c.fillStyle = '#384047';
+      c.beginPath();
+      c.arc(96, y, 80, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = y === 96 ? '#311313' : '#039e69';
+      c.beginPath();
+      c.arc(96, y, 73, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = y === 96 ? '#541e1c' : '#bdffe2';
+      for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) {
+        if (i * i + j * j > 70) continue;
+        c.beginPath();
+        c.arc(96 + i * 8, y + j * 8, 3.1, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  });
+  const lenses = new THREE.MeshBasicMaterial({ map, toneMapped: false });
+  lenses.color.setScalar(2.8);
+  panel(lenses, .42, .84, 0, 2.07, .125);
+  batchParts(group);
+  scene.add(group);
+}
+
+function finishBridge({ scene, track, trackId, wallAt, land, name }, state, materials) {
   const { steel, black, stripe, aluminum, style } = materials;
   const bridge = new THREE.Group();
   bridge.name = 'Start gantry';
   const { box, beam, panel } = construction(bridge);
+  const grid = track.pit ? track.startM / track.ds : 0;
+  const k = Math.floor(grid);
+  const atGrid = (a, b) => THREE.MathUtils.lerp(a, b, grid - k);
+  const a = land.at(k, 0), b = land.at(k + 1, 0);
+  bridge.position.set(atGrid(a.x, b.x), atGrid(a.h, b.h), -atGrid(a.y, b.y));
+  bridge.rotation.y = track.pit ? Math.atan2(b.y - a.y, b.x - a.x) : a.yaw;
+  function support(side) {
+    const wall = atGrid(wallAt(k, side), wallAt(k + 1, side));
+    return wall + (side === track.pit?.side ? .25 : 1.25);
+  }
   // The adjacent return lane at Michigan leaves no room for a left upright.
   const cantilever = trackId === 'michigan';
-  const right = wallAt(0, -1) + 1.25, left = cantilever ? -6 : -wallAt(0, 1) - 1.25;
+  const right = support(-1), left = cantilever ? -6 : -support(1);
   const span = right - left, center = (right + left) / 2;
   const signage = fascia(name, style, cantilever ? 1024 : 2048);
   for (const z of cantilever ? [right] : [left, right]) {
-    box(black, 1.2, 1.39, 1, 0, .62, z);
-    box(stripe, 1.24, .21, 1.02, 0, 1.11, z);
+    // Keep the full width of the foot on the pit divider.
+    const width = -Math.sign(z) === track.pit?.side ? .44 : 1;
+    const foot = bridge.localToWorld(new THREE.Vector3(0, 0, z));
+    const depth = track.pit ? Math.max(0, foot.y - land.groundHeight(foot.x, -foot.z)) : 0;
+    box(black, 1.2, 1.39 + depth, width, 0, .62 - depth / 2, z);
+    box(stripe, 1.24, .21, width + .02, 0, 1.11, z);
     for (const x of [-.43, .43]) box(steel, .18, 8, .22, x, 4, z);
     for (let i = 0; i < 8; i++) {
       const x = i % 2 ? -.43 : .43;
@@ -191,7 +225,8 @@ function finishBridge({ scene, trackId, wallAt, land, name }, state, materials) 
     }
   }
   const boardWidth = cantilever ? 12 : span + .25;
-  box(steel, 1.04, 2.13, boardWidth, 0, 6.85, 0);
+  const boardCenter = track.pit ? center : 0;
+  box(steel, 1.04, 2.13, boardWidth, 0, 6.85, boardCenter);
   for (const side of [-1, 1]) {
     const x = .46 * side;
     box(steel, .16, .18, span + .3, x, 5.72, center);
@@ -200,7 +235,7 @@ function finishBridge({ scene, trackId, wallAt, land, name }, state, materials) 
       box(steel, .18, 3.6, .21, x, 9.6, right);
       for (const z of [left, 6]) beam(steel, [x, 11.32, right], [x, 8, z], .085);
     }
-    panel(signage, boardWidth, 2.17, .57 * side, 6.85, 0, side * Math.PI / 2);
+    panel(signage, boardWidth, 2.17, .57 * side, 6.85, boardCenter, side * Math.PI / 2);
   }
   for (let z = left; z < right; z += 1.8) {
     const end = Math.min(z + 1.8, right);
@@ -224,39 +259,46 @@ function finishBridge({ scene, trackId, wallAt, land, name }, state, materials) 
     bridge.add(pod);
     state.lights.push(pod);
   }
-  const a = land.at(0, 0);
-  bridge.rotation.y = a.yaw;
-  bridge.position.set(a.x, a.h, -a.y);
   batchParts(bridge);
   scene.add(bridge);
 }
 
+function buildingFront(track, side, [x0, d0, x1, d1], heightAt) {
+  const h0 = heightAt(x0), h1 = heightAt(x1);
+  const run = Math.hypot(x1 - x0, d1 - d0), rise = h1 - h0;
+  return {
+    x: track.X[0] + (x0 + x1) / 2, y: track.Y[0] + side * (d0 + d1) / 2, h: (h0 + h1) / 2,
+    yaw: Math.atan2(side * (d1 - d0), x1 - x0), grade: rise / run, length: Math.hypot(run, rise),
+  };
+}
+
 // Each building faces the track at local z = 0.
-function foundation({ scene, track, land, halfWidth }, side, distance, length, front, cement) {
-  const a = land.at(0, side * distance);
-  // Include the roof, the apron, and half a sample of clearance between track points.
+function foundation({ scene, track, land, halfWidth }, side, site, length, front, cement, back = 12) {
+  const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw);
+  // Allow for the roof overhang on a grade. The Spa gallery extends 2.12 m behind the base.
+  const end = length / 2 + (track.pit?.side === side ? .8 : 2);
   for (let i = 0; i < track.N; i++) {
-    const dx = track.X[i] - a.x, dy = track.Y[i] - a.y;
-    const x = dx * track.TX[0] + dy * track.TY[0];
-    const z = side * (dx * track.NX[0] + dy * track.NY[0]);
-    const gap = Math.hypot(Math.max(0, Math.abs(x) - length / 2 - 2), Math.max(0, -front - z, z - 15));
+    const dx = track.X[i] - site.x, dy = track.Y[i] - site.y;
+    const x = dx * cos + dy * sin;
+    const z = side * (dy * cos - dx * sin);
+    const gap = Math.hypot(Math.max(0, Math.abs(x) - end), Math.max(0, -front - z, z - back - 2.2));
     if (gap < halfWidth + 2.5 + track.ds * .5) return null;
   }
   const group = new THREE.Group();
-  group.position.set(a.x, a.h, -a.y);
-  group.rotation.set(0, a.yaw + (side < 0 ? Math.PI : 0), Math.atan(track.HD[0]) * side, 'YXZ');
+  group.position.set(site.x, site.h, -site.y);
+  group.rotation.set(0, site.yaw + (side < 0 ? Math.PI : 0), Math.atan(site.grade ?? track.HD[0]) * side, 'YXZ');
   // The slope behind the pits can fall away from the straight.
   const corner = new THREE.Vector3();
   let depth = 1;
   for (let x = -length / 2; x <= length / 2; x += 4) {
-    for (const z of [-12, 0, front]) {
+    for (const z of [-back, 0, front]) {
       corner.set(x, 0, z).applyQuaternion(group.quaternion).add(group.position);
       depth = Math.max(depth, corner.y - land.groundHeight(corner.x, -corner.z) + .6);
     }
   }
   group.userData.foundationDepth = depth;
-  const base = new THREE.Mesh(new THREE.BoxGeometry(length, depth, 12 + front), cement);
-  base.position.set(0, -depth / 2 - .05, (front - 12) / 2);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(length, depth, back + front), cement);
+  base.position.set(0, -depth / 2 - .05, (front - back) / 2);
   base.receiveShadow = true;
   group.add(base);
   scene.add(group);
@@ -271,8 +313,17 @@ function audience(group, length, height, level) {
 
 function grandstand(circuit, state, materials) {
   const { steel, black, stripe, aluminum, cement, style } = materials;
-  const length = style.sections * 12, distance = circuit.halfWidth + 13;
-  const group = foundation(circuit, 1, distance, length, 2, cement);
+  const { track, trackId, land, halfWidth } = circuit;
+  const length = style.sections * 12, side = track.pit ? -track.pit.side : 1;
+  let site;
+  if (track.pit) {
+    // Scale the center along the course. Preserve the seat spacing and the access aisle behind the rail.
+    const [forward, slope] = grandstandFront[trackId];
+    const center = forward * track.scale, half = length / 2;
+    const front = [center - half, 18.5 - half * slope, center + half, 18.5 + half * slope];
+    site = buildingFront(track, side, front, circuit.trackH);
+  } else site = land.at(0, halfWidth + 13);
+  const group = foundation(circuit, side, site, length, 2, cement);
   if (!group) return;
   group.name = 'Grandstand';
   state.audience = audience(group, length, 4.2, 1);
@@ -335,7 +386,7 @@ function grandstand(circuit, state, materials) {
     }
     if (i === 0 || i === style.sections) continue;
     box(aluminum, .055, 3.7, .055, x, 13.13, 1.45);
-    flag(group, state, i % 2 ? materials.navyFlag : materials.goldFlag, x, 14.17, 1.45);
+    addFlag(group, state.flags, i % 2 ? materials.navyFlag : materials.goldFlag, x, 14.17, 1.45);
   }
   for (const [y, z] of [[9.34, -5], [10, -1.17], [10.42, 1.65]]) box(steel, length, .095, .096, 0, y, z);
   for (const y of [1.37, 1.75, 2.11]) box(aluminum, length, .041, .042, 0, y, .69);
@@ -413,7 +464,7 @@ function createWindows(circuit, box, random, rooms = 16) {
 }
 
 // The tension runs from the peak to the four reinforced corners.
-function tentRoof(divisions = 7) {
+function tentRoof(divisions) {
   const points = [], triangles = [], uv = [];
   const half = 3.11;
   const corners = [[-half, half], [half, half], [half, -half], [-half, -half]];
@@ -460,7 +511,7 @@ function tentRoof(divisions = 7) {
   return geometry;
 }
 
-// Each band contains one roof panel and its valance. The outer tents only use the shape.
+// Each band contains one roof panel and its valance.
 function tentFabric() {
   const map = canvasTex(512, 960, (c, w) => {
     for (const [i, color] of ['#20385c', '#eeede7', '#edb138'].entries()) {
@@ -633,7 +684,7 @@ function workbench({ box, panel }, { black, steel, aluminum, stripe }, tools, la
 
 // The short Michigan straight has room for an event paddock on the right.
 function paddock(circuit, state, materials) {
-  const group = foundation(circuit, -1, circuit.halfWidth + 14, 60, 2, materials.cement);
+  const group = foundation(circuit, -1, circuit.land.at(0, -circuit.halfWidth - 14), 60, 2, materials.cement);
   if (!group) return;
   group.name = 'Michigan paddock';
   state.audience = audience(group, 52, 1.6, .36);
@@ -677,7 +728,7 @@ function paddock(circuit, state, materials) {
       }
     }
     box(aluminum, .09, 7.36, .09, side * 6.05, 3.68, -.42);
-    flag(group, state, side > 0 ? materials.navyFlag : materials.goldFlag, side * 6.05, 6.57, -.42);
+    addFlag(group, state.flags, side > 0 ? materials.navyFlag : materials.goldFlag, side * 6.05, 6.57, -.42);
   }
   addPaddockEquipment(group, circuit.track, serviceAreas);
   box(new THREE.MeshLambertMaterial({ color: white }), 11.4, 4.4, 5.7, 0, 2.21, -3.5);
@@ -718,8 +769,10 @@ function precastConcrete() {
   return new THREE.MeshLambertMaterial({ map });
 }
 
+const bayWidth = 8;
+
 // Bake the loss of skylight into the static surfaces after the garage parts share one local frame.
-function shadeGarages(group, wall, floor) {
+function shadeGarages(group, wall, floor, length) {
   const { smoothstep } = THREE.MathUtils;
   for (const mesh of group.children) {
     if (mesh.material !== wall && mesh.material !== floor) continue;
@@ -731,9 +784,9 @@ function shadeGarages(group, wall, floor) {
     for (let i = 0; i < position.count; i++) {
       const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
       const depth = Math.max(0, -z);
-      const offset = 4 - Math.abs(x - 8 * Math.round(x / 8));
+      const offset = Math.abs((x + length / 2) % bayWidth - bayWidth / 2);
       let light = 1, warmth = 0;
-      if (y < 4.21 && depth < 7.49 && Math.abs(x) < 55.96) {
+      if (y < 4.21 && depth < 7.49 && Math.abs(x) < length / 2 - .04) {
         const daylight = Math.exp(-.51 * depth);
         const clearance = isFloor ? 3.81 - offset : Math.min(y - .07, 4.16 - y);
         const edge = Math.min(clearance, 7.44 - depth);
@@ -770,19 +823,49 @@ function serviceShelves(box, { steel, black, aluminum, stripe }, x, side, depth)
   }
 }
 
+// The service crew stays on the garage floor and clear of the curb along the apron.
+function garageCrew(group, spectators, openBays) {
+  const crew = new THREE.Group();
+  group.getWorldQuaternion(crew.quaternion);
+  group.localToWorld(crew.position.set(0, .03, 2.7));
+  for (const [i, { x, door }] of openBays.entries()) {
+    if (door > .58) continue;
+    const side = i % 2 ? 1 : -1;
+    spectators.service(crew, x + side * 1.92, side);
+  }
+}
+
 function pitLane(circuit, materials) {
-  const length = 112;
-  const group = foundation(circuit, -1, circuit.halfWidth + 15, length, 5, materials.cement);
+  const { track, land, halfWidth } = circuit;
+  const pitSide = track.pit?.side ?? -1;
+  const site = track.pit
+    ? buildingFront(track, pitSide, track.pit.garage, track.pit.heightAtForward)
+    : land.at(0, -halfWidth - 15);
+  const bayCount = track.pit ? Math.round(site.length / bayWidth) : 14;
+  const length = bayCount * bayWidth, half = length / 2;
+  const teamBay = Math.floor(bayCount / 2);
+  // Shorten the rear offices beside the final turn at Donington. Keep the work area at full depth.
+  const cutback = track.pit && circuit.trackId === 'donington' ? 2 : 0;
+  const apron = track.pit ? 4.45 : 4.48;
+  const group = foundation(circuit, pitSide, site, length, track.pit ? apron - .05 : 5, materials.cement, 12 - cutback);
   if (!group) return;
   group.name = 'Pit garages';
   const { steel, black, stripe, aluminum, cement, style } = materials;
   const parts = construction(group, aluminum);
   const { box, beam, panel } = parts;
   const wall = precastConcrete();
+  // The bays share their panels and floors until the final batch receives its vertex colors.
+  const panels = new Map();
+  const bayFloor = new THREE.PlaneGeometry(7.64, 7.37, 24, 22);
   const cladding = (w, h, d, x, y, z) => {
     const mesh = box(wall, w, h, d, x, y, z);
-    if (y < 4.2) mesh.geometry = new THREE.BoxGeometry(1, 1, 1, Math.ceil(w / .65), 8, Math.ceil(d / .6));
-    tileFaces(mesh, 4, 2);
+    const key = `${w},${h},${d},${y < 4.2}`;
+    if (panels.has(key)) mesh.geometry = panels.get(key);
+    else {
+      const segments = y < 4.2 ? [Math.ceil(w / .65), 8, Math.ceil(d / .6)] : [];
+      tileFaces(mesh, 4, 2, segments);
+      panels.set(key, mesh.geometry);
+    }
   };
   const random = randomSequence(circuit.track.N + 3);
   const windows = createWindows(circuit, box, random);
@@ -794,15 +877,17 @@ function pitLane(circuit, materials) {
   interior.color.setHex(0x888782);
   interior.polygonOffset = true;
   interior.polygonOffsetUnits = -1;
-  const bays = new THREE.MeshLambertMaterial({ map: canvasTex(2048, 128, (c, w, h) => {
-    for (let i = 0; i < 14; i++) {
-      const x = w * i / 14;
-      c.fillStyle = i === 7 ? amber : style.base;
-      c.fillRect(x, 0, w / 14 + 1, h);
-      c.fillStyle = i === 7 ? navy : white;
+  const bays = new THREE.MeshLambertMaterial({ map: canvasTex(track.pit ? 144 * bayCount : 2048, 128, (c, w, h) => {
+    const width = w / bayCount;
+    for (let i = 0; i < bayCount; i++) {
+      const x = width * i;
+      c.fillStyle = i === teamBay ? amber : style.base;
+      c.fillRect(x, 0, width + 1, h);
+      c.fillStyle = i === teamBay ? navy : white;
       c.font = 'italic 900 94px Arial,sans-serif';
       c.textAlign = 'center';
-      c.fillText(String(14 - i).padStart(2, '0'), x + w / 28, 99);
+      const number = pitSide > 0 ? i + 1 : bayCount - i;
+      c.fillText(String(number).padStart(2, '0'), x + width / 2, 99);
     }
   }) });
   const shutter = new THREE.MeshLambertMaterial({ map: canvasTex(256, 256, (c, w, h) => {
@@ -823,36 +908,37 @@ function pitLane(circuit, materials) {
     c.fillStyle = lintel;
     c.fillRect(0, 0, w, h);
   }) });
-  box(cement, length + 1, .38, 12.08, 0, -.12, -1.56);
-  box(stripe, length, .015, .12, 0, .078, 4.25);
-  cladding(length, 6, 5, 0, 2.3, -9.94);
+  box(cement, length + 1, .38, 7.6 + apron, 0, -.12, (apron - 7.6) / 2);
+  box(stripe, length, .015, .12, 0, .078, apron - .23);
+  const rearWall = -9.94 + cutback / 2;
+  cladding(length, 6, 5 - cutback, 0, 2.3, rearWall);
   // The solid base, rear wall, upper windows and roof overlap at this section.
   const facade = { bottom: -group.userData.foundationDepth + .1, top: 8.45, z: -7.6, clearance: 13 };
-  circuit.scenery.addWall(group, length, -.7, 5.3, -9.94, facade);
+  circuit.scenery.addWall(group, length, -.7, 5.3, rearWall, facade);
   if (circuit.trackId === 'spa') {
     // At Spa the rear exits open above a steep bank. A service gallery links the garages.
     box(cement, length, .23, 1.76, 0, -.055, -13.2);
     box(steel, length, .25, .12, 0, -.055, -14.06);
     for (const y of [.61, 1.18]) {
       box(steel, length, .07, .07, 0, y, -14.02);
-      for (const end of [-55.94, 55.94]) box(steel, .07, .07, 1.62, end, y, -13.24);
+      for (const end of [-half + .06, half - .06]) box(steel, .07, .07, 1.62, end, y, -13.24);
     }
     windows(length - .4, 1.18, .16, 0, 2.16, -12.49);
     box(steel, length, .11, .3, 0, 1.54, -12.52);
     box(black, length, .16, .5, 0, 2.82, -12.62);
     box(black, length, .41, .52, 0, 4.91, -12.62);
     box(stripe, length, .12, .54, 0, 4.71, -12.62);
-    for (let x = -56; x <= 56; x += 2) {
+    for (let x = -half; x <= half; x += 2) {
       box(steel, .065, 1.17, .065, x, .62, -14.02);
-      if (x % 8) {
+      if ((x + half) % bayWidth) {
         box(aluminum, .085, 1.22, .12, x, 2.16, -12.57);
         continue;
       }
       cladding(.39, 4.67, .47, x, 2.37, -12.6);
       beam(steel, [x, -1.28, -11.93], [x, -.13, -13.99], .17);
     }
-    for (let i = 0; i < 14; i++) {
-      const x = i * 8 - 52;
+    for (let i = 0; i < bayCount; i++) {
+      const x = (i + .5) * bayWidth - half;
       if (i % 2) {
         box(black, 3.68, .73, .15, x, 3.74, -12.48);
         for (const y of [3.49, 3.71, 3.93]) box(steel, 3.57, .1, .18, x, y, -12.57);
@@ -861,18 +947,18 @@ function pitLane(circuit, materials) {
         box(black, 1.82, 2.71, .27, door, 1.415, -12.58);
         box(steel, 1.61, 2.57, .13, door, 1.34, -12.69);
         box(aluminum, .68, .09, .1, door + .29, 1.15, -12.79);
-        cropPanel(panel(bays, .98, .73, door, 3.56, -12.48, Math.PI), i / 14, (i + 1) / 14);
+        cropPanel(panel(bays, .98, .73, door, 3.56, -12.48, Math.PI), i / bayCount, (i + 1) / bayCount);
       }
     }
   }
-  box(black, length + .35, 1.08, 12.7, 0, 4.7, -5.6);
-  box(stripe, length + .4, .17, 12.76, 0, 4.19, -5.6);
+  box(black, length + .35, 1.08, 12.7 - cutback, 0, 4.7, -5.6 + cutback / 2);
+  box(stripe, length + .4, .17, 12.76 - cutback, 0, 4.19, -5.6 + cutback / 2);
   box(steel, length + .45, .12, .33, 0, 4.05, .63);
   const openBays = [];
-  for (let i = 0; i < 14; i++) {
-    const x = i * 8 - 52;
-    cropPanel(panel(bays, 1.27, .93, x - 2.9, 4.71, .8), i / 14, (i + 1) / 14);
-    const door = i === 7 || i === 13 ? 0 : random();
+  for (let i = 0; i < bayCount; i++) {
+    const x = (i + .5) * bayWidth - half;
+    cropPanel(panel(bays, 1.27, .93, x - 2.9, 4.71, .8), i / bayCount, (i + 1) / bayCount);
+    const door = i === teamBay || i === bayCount - 1 ? 0 : random();
     if (door < .72) {
       openBays.push({ x, door });
       // A passage and a workbench occupy opposite ends of the back wall.
@@ -885,7 +971,7 @@ function pitLane(circuit, materials) {
       box(black, .83, .54, .052, exit, 1.74, -7.277);
       box(aluminum, .93, .047, .081, exit, 1.08, -7.24);
       box(stripe, 7.62, .115, .033, x, 2.65, -7.41);
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(7.64, 7.37, 24, 22), interior);
+      const floor = new THREE.Mesh(bayFloor, interior);
       floor.position.set(x, .071, -3.74);
       floor.rotation.x = -Math.PI / 2;
       floor.receiveShadow = true;
@@ -922,24 +1008,32 @@ function pitLane(circuit, materials) {
       box(stripe, .09, .09, .05, x - 4, 1.79, .73);
     }
   }
-  addGarageEquipment(group, openBays, circuit.track);
+  if (bayCount % 2) {
+    // The equipment model puts the team console 4 m to the right of its origin.
+    // With an odd number of bays the team occupies the center of the building.
+    const equipment = new THREE.Group();
+    equipment.position.x = -bayWidth / 2;
+    group.add(equipment);
+    addGarageEquipment(equipment, openBays.map(({ x, door }) => ({ x: x + bayWidth / 2, door })), track);
+  } else addGarageEquipment(group, openBays, track);
   cladding(.38, 4.3, 8, length / 2, 2.09, -3.44);
-  cladding(length + .43, .37, 13.62, 0, 5.31, -5.54);
-  windows(length, 2.8, 12.02, 0, 6.83, -6.0);
-  cladding(length + 1.15, .39, 14.4, 0, 8.33, -5.6);
-  box(steel, length + 1.19, .16, 14.47, 0, 8.07, -5.6);
-  for (let x = -56; x <= 56; x += 2) {
+  cladding(length + .43, .37, 13.62 - cutback, 0, 5.31, -5.54 + cutback / 2);
+  windows(length, 2.8, 12.02 - cutback, 0, 6.83, -6 + cutback / 2);
+  cladding(length + 1.15, .39, 14.4 - cutback, 0, 8.33, -5.6 + cutback / 2);
+  box(steel, length + 1.19, .16, 14.47 - cutback, 0, 8.07, -5.6 + cutback / 2);
+  for (let x = -half; x <= half; x += 2) {
     box(aluminum, .065, 2.68, .13, x, 6.75, .04);
     box(steel, .046, .98, .045, x, 5.97, 1.02);
   }
   for (const side of [-1, 1]) {
-    for (let z = -12; z < 0; z += 2) box(aluminum, .12, 2.68, .075, side * 56, 6.75, z);
+    for (let z = -12 + cutback; z < 0; z += 2) box(aluminum, .12, 2.68, .075, side * half, 6.75, z);
   }
   for (const y of [5.77, 6.05, 6.42]) box(steel, length, .048, .055, 0, y, 1.02);
   const tower = style.towerX;
-  for (let x = -50; x <= 55; x += 8) {
+  for (let i = 0; i < bayCount; i++) {
+    const x = (i + .75) * bayWidth - half;
     beam(aluminum, [x, 7.65, .07], [x, 8.05, 1.49], .075);
-    if (Math.abs(x - tower) < 9 || (x + 50) % 16 !== 0) continue;
+    if (Math.abs(x - tower) < 9 || i % 2) continue;
     box(aluminum, 3.7, .94, 2.65, x, 8.82, -7);
     for (let j = 0; j < 3; j++) box(black, .8, .53, .08, x - 1.2 + j * 1.15, 8.82, -5.65);
   }
@@ -956,12 +1050,13 @@ function pitLane(circuit, materials) {
     for (let j = 0; j < 6; j++) box(steel, .1, .12, 6.45, tower + side * 5.96, 9.22 + j * .2, -4.5);
   }
   panel(fascia('Berkeley', style), 11.92, 1.49, tower, 11.6, .065);
-  materials.spectators.pit(group, openBays);
+  if (track.pit) garageCrew(group, materials.spectators, openBays);
+  else materials.spectators.pit(group, openBays);
   batchParts(group);
-  shadeGarages(group, wall, interior);
+  shadeGarages(group, wall, interior, length);
 }
 
-export function buildVenue(circuit) {
+export function* buildVenue(circuit) {
   const spectators = createSpectators(circuit);
   const state = { lights: [], flags: [], carPosition: spectators.carPosition };
   const color = value => new THREE.MeshLambertMaterial({ color: value });
@@ -977,11 +1072,17 @@ export function buildVenue(circuit) {
   finishBridge(circuit, state, materials);
   if (circuit.trackId === 'michigan') {
     paddock(circuit, state, materials);
-    buildMichiganEvent(circuit, { roof: tentRoof(), spectators });
+    yield;
+    buildMichiganEvent(circuit, { roof: tentRoof(10), spectators });
   } else {
     grandstand(circuit, state, materials);
+    yield;
     pitLane(circuit, materials);
+    if (circuit.track.pit) pitExitSignal(circuit, materials);
+    yield;
     buildMarshalPosts(circuit, spectators, style);
+    if (circuit.trackId === 'monza') seatParabolica(circuit.scene, state.flags, spectators);
+    if (circuit.trackId === 'donington') spectators.bank(circuit.scene.getObjectByName('Donington viewing bank'));
   }
   spectators.finish();
   return state;

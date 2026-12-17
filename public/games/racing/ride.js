@@ -25,13 +25,22 @@ export function createLivePose(car, step) {
 // Interpolate between the two transverse sections of the road. A projection onto
 // the centerline can jump between segments on the outside of a steep turn.
 function asphaltHeight(circuit, p, x, y) {
+  if (p.pit) return surfaceHeight(circuit, p, x, y);
   if (!circuit.scene) return circuit.trackH(p.s) + .02;
   const { N, X, Y, TX, TY, H } = circuit.track;
   const i = p.i0, j = (i + 1) % N;
   const a = (x - X[i]) * TX[i] + (y - Y[i]) * TY[i];
   const b = (X[j] - x) * TX[j] + (Y[j] - y) * TY[j];
   const t = a + b > 1e-6 ? Math.max(0, Math.min(1, a / (a + b))) : p.t;
-  return H[i] + t * (H[j] - H[i]) + .02;
+  const height = H[i] + t * (H[j] - H[i]) + .02;
+  // The suspension follows the same cross slope as the curb and apron.
+  const slope = circuit.crossSlope?.[p.d < 0 ? -1 : 1];
+  if (!slope || (!slope[i] && !slope[j])) return height;
+  const rise = k => {
+    const width = Math.abs((x - X[k]) * TY[k] - (y - Y[k]) * TX[k]);
+    return slope[k] * Math.min(circuit.kerbWidth, Math.max(0, width - circuit.halfWidth));
+  };
+  return height + (1 - t) * rise(i) + t * rise(j);
 }
 
 export function sampleWheel(wheel, circuit, p, x, y) {
@@ -42,12 +51,15 @@ export function sampleWheel(wheel, circuit, p, x, y) {
   wheel.height = surfaceHeight(circuit, p, x, y);
 }
 
-// The first sample used the horizontal footprint. Correct the small shift of the
-// contact patch after the wheel plane tilts. Keep this independent of the body.
-function seatWheels({ g, wheels }, circuit, car, radius) {
+// Correct the wheel contacts after the wheel plane tilts.
+function seatVehicle({ g, body, wheels }, circuit, car, radius) {
+  body.position.x = body.position.z = 0;
   if (Math.abs(g.rotation.x) + Math.abs(g.rotation.z) < 1e-6) return;
   g.updateMatrix();
   const a = g.matrix.elements;
+  // The floor check uses world height. Express world up in the frame of the tilted car.
+  const height = body.position.y;
+  body.position.set(a[1] * height, a[5] * height, a[9] * height);
   for (const w of wheels) {
     const x = a[0] * w.x + a[8] * w.z + a[12];
     const y = a[1] * w.x + a[9] * w.z + a[13];
@@ -251,7 +263,7 @@ export function createRide(VP) {
     previous.lean = lean;
     body.position.y = pose.base - ground.y + pose.height + lift;
     body.rotation.set(pose.roll - ground.roll, 0, pose.pitch - ground.pitch);
-    seatWheels(model, circuit, car, rw);
+    seatVehicle(model, circuit, car, rw);
   }
   return { update, reset, get roadHeight() { return reference.y - .02; } };
 }

@@ -248,7 +248,20 @@ document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 // ?v=<deploy time>: the games are cached for up to 10 min, and a refresh of the page doesn't refetch an iframe, so
 // without it a new deploy can take a while to show up inside the house
 function load(){ if (!loaded){ loaded = true; frame.src = want + '?v=' + (document.documentElement.dataset.build || ''); } }
-$$('.gtab').forEach(function(b){ b.addEventListener('click', function(){ $$('.gtab').forEach(function(x){ x.setAttribute('aria-pressed', String(x === b)); }); want = '/games/' + b.dataset.game + '/index.html'; frame.title = b.textContent; loaded = false; load(); }); });
+$$('.gtab').forEach(function(b){
+  b.addEventListener('click', function(){
+    var next = '/games/' + b.dataset.game + '/index.html';
+    var racing = b.dataset.game === 'racing';
+    if (!loaded || next !== want || !racing) {
+      $$('.gtab').forEach(function(x){ x.setAttribute('aria-pressed', String(x === b)); });
+      want = next;
+      frame.title = b.textContent;
+      loaded = false;
+      load();
+    }
+    if (racing) frame.focus({ preventScroll: true });
+  });
+});
 if ('IntersectionObserver' in window){
   new IntersectionObserver(function(es){ if (es[0].isIntersecting) load(); }, {rootMargin:'400px 0px'}).observe(frame);
   new IntersectionObserver(function(es){ if (!es[0].isIntersecting && loaded && frame.contentWindow) frame.contentWindow.postMessage('nl:pause', location.origin); }, {threshold:0}).observe(frame);
@@ -265,7 +278,8 @@ function fmtLap(s){
 var previousScores;
 function readScores(){
   var prefs = ls('nl-racing-ampere-v1-prefs') || {};
-  var track = prefs.track && prefs.track !== 'ridge' ? prefs.track + ':' : '';
+  var mapped = prefs.layout !== 'legacy' && ['spa', 'monza', 'donington'].includes(prefs.track);
+  var track = prefs.track && prefs.track !== 'ridge' ? prefs.track + (mapped ? '-mapped:' : ':') : '';
   var prefix = prefs.handling === 'simulation' ? 'nl-racing-feb-v2:' : 'nl-racing-feb-v1:';
   if (prefs.handling === 'damp') prefix = 'nl-racing-feb-v2:damp:';
   var raceKey = prefix + track + (prefs.car || 'sn3');

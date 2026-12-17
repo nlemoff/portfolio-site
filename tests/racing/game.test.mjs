@@ -215,23 +215,25 @@ test('Ridge time trial', async t => {
     const result = await page.evaluate(() => {
       const { geometry, material } = window.__racing.scene.getObjectByName('Guardrail');
       const { position, normal, uv } = geometry.attributes;
-      let stride = 1, rises = 0, joints = 0, gap = 0;
+      let stride = 1, rises = 0, joints = 0, shared = 0;
       while (stride < position.count && uv.getY(stride) > 0) {
         if (normal.getY(stride) > .2 && normal.getY(stride - 1) < -.2) rises++;
         stride++;
       }
-      for (let i = 2 * stride; i < position.count; i += 2 * stride) {
-        if (uv.getX(i) !== uv.getX(i - stride)) continue;
+      const span = (stride - 1) * 6;
+      if (!span) throw new Error('The rail has no folds.');
+      for (let i = span; i < geometry.index.count; i += span) {
+        const end = geometry.index.getX(i - span) + stride;
+        const start = geometry.index.getX(i);
+        if (uv.getX(start) !== uv.getX(end)) continue;
         joints++;
-        for (let k = 3 * i; k < 3 * (i + stride); k++) {
-          gap = Math.max(gap, Math.abs(position.array[k] - position.array[k - 3 * stride]));
-        }
+        if (start === end) shared++;
       }
-      return { rises, joints, gap, map: material.map.name, metal: material.metalnessMap.name };
+      return { rises, joints, shared, map: material.map.name, metal: material.metalnessMap.name };
     });
     assert.equal(result.rises, 6);
     assert.ok(result.joints > 0);
-    assert.equal(result.gap, 0);
+    assert.equal(result.shared, result.joints);
     assert.equal(result.map, 'rail');
     assert.equal(result.metal, 'zinc');
   });
@@ -527,12 +529,35 @@ test('Ridge time trial', async t => {
     assert.ok(result.gap < 1e-5, 'A tire lost contact with the flat surface.');
   });
 
+  await t.test('The tires stay on a bank when the front wing lifts the body', async () => {
+    const gap = await page.evaluate(async () => {
+      const { poseVehicle } = await import('./vehicle.js');
+      const { car3, car, VP } = window.__racing;
+      const bank = {
+        halfWidth: 4, project: (x, y) => ({ s: x - y, d: 0 }),
+        trackH: s => .14 * s + Math.min(.29, Math.max(0, .5 * (s - 1.5))),
+      };
+      const probe = { ...car, x: 0, y: 0, psi: 0, d: 4, vx: 0, vy: 0, r: 0, ay: 0, delta: 0 };
+      car3.ride.reset();
+      poseVehicle(car3, probe, VP, bank, 0);
+      car3.ride.reset();
+      const tip = car3.g.position.clone();
+      return Math.max(...car3.wheels.map(wheel => {
+        tip.set(0, wheel.deflection - VP.rw, wheel.spin.position.z);
+        wheel.steer.localToWorld(tip);
+        return Math.abs(tip.y - bank.trackH(tip.x + tip.z) - .02);
+      }));
+    });
+    assert.ok(gap < .001, 'The tire missed the bank by ' + gap + ' m.');
+  });
+
   await t.test('Restart from the grid and save a ghost after three laps', async () => {
     await key('c');
     await key('r');
     assert.equal(await page.evaluate(() => window.__racing.G.mode), 'countdown');
     await page.clock.runFor(16);
     assert.ok(Math.abs(await chaseDistance() - gridDistance) < 0.01);
+    assert.ok(await page.locator('#loadStatus').isHidden());
     await page.evaluate(() => {
       const { car, T, G, PAD, RL, VP } = window.__racing;
       PAD.kind = 'wheel';
@@ -780,6 +805,23 @@ test('Ridge time trial', async t => {
     await page.waitForFunction(texture => texture.image.width > 1, panorama);
     assert.ok(await panorama.evaluate(({ image }) => image.width > image.height * 2));
     await panorama.dispose();
+  });
+
+  await t.test('The padding follows both sharp rail ends at the Michigan slalom', async () => {
+    const gaps = await page.evaluate(() => {
+      const { scene, T } = window.__racing;
+      const { position } = scene.getObjectByName('Impact').geometry.attributes;
+      return [[1, 187], [-1, 193]].map(([side, i]) => {
+        const width = T.edges.wallAt(i, side) * side;
+        const x = T.X[i] + width * T.NX[i], z = -T.Y[i] - width * T.NY[i];
+        let gap = Infinity;
+        for (let j = 0; j < position.count; j++) {
+          gap = Math.min(gap, Math.hypot(position.getX(j) - x, position.getZ(j) - z));
+        }
+        return gap;
+      });
+    });
+    for (const gap of gaps) assert.ok(gap < .045);
   });
 
   await t.test('The chase camera rises above the inside rail at the Michigan hairpin', async () => {

@@ -226,6 +226,44 @@ body:not(.driving, .replay) #hud { display: none; }
 
 #direction.reverse { color: #fff; background: #b82332; }
 
+#lineCue {
+  --cue: #ffe572;
+  position: absolute;
+  bottom: calc(100% + .38em);
+  display: flex;
+  width: 10em;
+  flex-direction: column-reverse;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: nowrap;
+  letter-spacing: .025em;
+  text-shadow: none;
+}
+
+#lineCue[data-action="power"] { --cue: #5de6a5; }
+#lineCue[data-action="brake"] { --cue: var(--signal); }
+#pedalAction {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .36em;
+  height: 1.62em;
+  font: italic 900 1.25em/1 "Barlow Condensed", sans-serif;
+  background: var(--cue);
+  color: #07111d;
+  clip-path: polygon(.38em 0, 100% 0, calc(100% - .38em) 100%, 0 100%);
+}
+#pedalCue { font-weight: inherit; }
+#cueKey {
+  padding: .12em .3em;
+  font: normal 800 .86em/1 "Barlow Condensed", sans-serif;
+  background: #07111d;
+  color: var(--cue);
+  border: 0;
+}
+#apexSpeed { margin-inline: .48em; padding: .24em; font-size: 1.05em; background: var(--plate); }
+#apexSpeed:empty, #cueKey:empty, .touch #cueKey { display: none; }
+
 /* Leave an unobstructed center in the basement arcade. */
 @media (max-width: 600px), (max-height: 320px) {
   #hud { --edge: 9px; }

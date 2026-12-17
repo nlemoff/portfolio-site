@@ -13,20 +13,21 @@ export function roadProfile(track) {
   function sample(car, g) {
     const f = car.s / ds;
     const i = Math.floor(f), a = (i + N) % N, b = (a + 1) % N, t = f - i;
-    const x = TX[a] + (TX[b] - TX[a]) * t, y = TY[a] + (TY[b] - TY[a]) * t;
+    const x = car.pit ? car.pit.ny : TX[a] + (TX[b] - TX[a]) * t;
+    const y = car.pit ? -car.pit.nx : TY[a] + (TY[b] - TY[a]) * t;
     const norm = 1 / Math.sqrt(x * x + y * y);
     road.x = x * norm;
     road.y = y * norm;
     const c = Math.cos(car.psi), s = Math.sin(car.psi);
     const alongX = road.x * c + road.y * s, alongY = road.y * c - road.x * s;
     const speed = car.vx * alongX + car.vy * alongY;
-    const grade = HD[a] + (HD[b] - HD[a]) * t;
+    const grade = car.pit?.grade ?? HD[a] + (HD[b] - HD[a]) * t;
     road.cosine = 1 / Math.sqrt(1 + grade * grade);
     const gravity = -g * grade * road.cosine;
     road.gravityX = gravity * alongX;
     road.gravityY = gravity * alongY;
     // A dip increases the normal force. A crest decreases it.
-    road.normal = g * road.cosine + speed * speed * (curvature[a] + (curvature[b] - curvature[a]) * t);
+    road.normal = g * road.cosine + speed * speed * (car.pit?.curvature ?? curvature[a] + (curvature[b] - curvature[a]) * t);
     return road;
   }
   return { sample, cosine, curvature };
@@ -35,10 +36,11 @@ export function roadProfile(track) {
 // Keep the total load when a tire lifts. A tire cannot pull the car toward the road.
 export function tireLoads(car, vehicle, weight, downforce) {
   const { m, h, L, tw, aeroF, lltF } = vehicle;
+  const { tireAx = car.ax, tireAy = car.ay } = car;
   const total = Math.max(0, weight + downforce);
-  const front = Math.min(total, Math.max(0, weight * vehicle.front + downforce * aeroF - m * car.ax * h / L));
+  const front = Math.min(total, Math.max(0, weight * vehicle.front + downforce * aeroF - m * tireAx * h / L));
   const rear = total - front;
-  const transfer = m * car.ay * h / tw;
+  const transfer = m * tireAy * h / tw;
   const loads = car.Fz;
   loads[0] = Math.min(front, Math.max(0, front / 2 - transfer * lltF));
   loads[1] = front - loads[0];
@@ -70,15 +72,32 @@ export function apronWidth(circuit, i, side) {
   return Math.min(wallAt(i, side) - halfWidth - kerbWidth - .32, .56 + outside * (trackId === 'spa' ? 1.55 : .74));
 }
 
+// The apron can be narrower than the nominal 16 cm edge strip.
+export function apronInset(width) {
+  return Math.min(.16, width * .5);
+}
+
 // At a hairpin, the normals of two consecutive sections can meet inside the apron.
 // Taper only the painted shoulder. The road width stays the same.
 export function shoulderScale(circuit, side) {
   const { track: { N, X, Y, TX, TY }, halfWidth, kerbWidth } = circuit;
   const scale = new Float32Array(N).fill(1);
-  function limit(i, radius) {
+  function limit(i, radius, step) {
     const width = kerbWidth + apronWidth(circuit, i, side);
-    if (radius < halfWidth + width + .06) {
-      scale[i] = Math.min(scale[i], Math.max(.1, (radius - halfWidth - .06) / width));
+    if (radius >= halfWidth + width + .06) return;
+    const minimum = Math.max(.1, (radius - halfWidth - .06) / width);
+    scale[i] = Math.min(scale[i], minimum);
+    // Taper over four meters of the inside road edge. Its length can differ from the centerline.
+    let distance = 0, a = i;
+    for (let k = 1; k < N; k++) {
+      const b = (a + step + N) % N;
+      const dx = X[b] - X[a] - side * halfWidth * (TY[b] - TY[a]);
+      const dy = Y[b] - Y[a] + side * halfWidth * (TX[b] - TX[a]);
+      distance += Math.hypot(dx, dy);
+      const t = distance / 4;
+      if (t >= 1) break;
+      scale[b] = Math.min(scale[b], minimum + (1 - minimum) * t * t * (3 - 2 * t));
+      a = b;
     }
   }
   for (let i = 0; i < N; i++) {
@@ -86,8 +105,8 @@ export function shoulderScale(circuit, side) {
     const turn = side * (TX[i] * TY[j] - TY[i] * TX[j]);
     if (turn <= 0) continue;
     const dx = X[j] - X[i], dy = Y[j] - Y[i];
-    limit(i, (dx * TX[j] + dy * TY[j]) / turn);
-    limit(j, (dx * TX[i] + dy * TY[i]) / turn);
+    limit(i, (dx * TX[j] + dy * TY[j]) / turn, -1);
+    limit(j, (dx * TX[i] + dy * TY[i]) / turn, 1);
   }
   return scale;
 }
@@ -98,26 +117,37 @@ const wheelSurfaces = new WeakMap();
 const cellSize = 4;
 const cellKey = (x, z) => x * 4096 + z;
 
+function addWheelSurface(cells, layer) {
+  const { p, index } = layer;
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
+    const left = Math.floor(Math.min(p[a], p[b], p[c]) / cellSize);
+    const right = Math.floor(Math.max(p[a], p[b], p[c]) / cellSize);
+    const near = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
+    const far = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
+    for (let x = left; x <= right; x++) for (let z = near; z <= far; z++) {
+      const key = cellKey(x, z);
+      const ranges = cells.get(key);
+      // Store each layer and its index range [start, end) in face order.
+      if (!ranges) {
+        cells.set(key, [layer, i, i + 3]);
+        continue;
+      }
+      const last = ranges.length - 3;
+      if (ranges[last] === layer && ranges[last + 2] === i) ranges[last + 2] += 3;
+      else ranges.push(layer, i, i + 3);
+    }
+  }
+}
+
 function indexWheelSurfaces(scene) {
   const cells = new Map();
-  const materials = { Asphalt: 'road', Shoulder: 'road', Curb: 'curb', Apron: 'apron', Verge: 'grass' };
+  const materials = { Asphalt: 'road', 'Pit lane': 'road', Shoulder: 'road', Curb: 'curb', Apron: 'apron', Verge: 'grass' };
   for (const [name, surface] of Object.entries(materials)) {
     const geometry = scene.getObjectByName(name)?.geometry;
     if (!geometry) continue;
     const p = geometry.attributes.position.array, index = geometry.index.array;
-    for (let i = 0; i < index.length; i += 3) {
-      const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
-      const left = Math.floor(Math.min(p[a], p[b], p[c]) / cellSize);
-      const right = Math.floor(Math.max(p[a], p[b], p[c]) / cellSize);
-      const near = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
-      const far = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
-      const face = { p, a, b, c, surface };
-      for (let x = left; x <= right; x++) for (let z = near; z <= far; z++) {
-        const key = cellKey(x, z);
-        if (!cells.has(key)) cells.set(key, []);
-        cells.get(key).push(face);
-      }
-    }
+    addWheelSurface(cells, { p, index, surface });
   }
   return { cells, height: -Infinity, surface: null };
 }
@@ -131,23 +161,27 @@ function wheelContact(scene, x, z) {
   }
   contact.height = -Infinity;
   contact.surface = null;
-  const faces = contact.cells.get(cellKey(Math.floor(x / cellSize), Math.floor(z / cellSize)));
-  if (!faces) return contact;
-  for (let i = 0; i < faces.length; i++) {
-    const { p, a, b, c } = faces[i];
-    const dx = x - p[a], dz = z - p[a + 2];
-    const bx = p[b] - p[a], bz = p[b + 2] - p[a + 2];
-    const cx = p[c] - p[a], cz = p[c + 2] - p[a + 2];
-    // Reject back faces and points outside the triangle. The curb can cover the asphalt.
-    const area = bz * cx - bx * cz;
-    if (area <= 0) continue;
-    const u = dz * cx - dx * cz, v = dx * bz - dz * bx;
-    if (u < 0 || v < 0 || u + v > area) continue;
-    const base = p[a + 1];
-    const height = base + ((p[b + 1] - base) * u + (p[c + 1] - base) * v) / area;
-    if (height > contact.height) {
-      contact.height = height;
-      contact.surface = faces[i].surface;
+  const ranges = contact.cells.get(cellKey(Math.floor(x / cellSize), Math.floor(z / cellSize)));
+  if (!ranges) return contact;
+  for (let i = 0; i < ranges.length; i += 3) {
+    const { p, index, surface } = ranges[i];
+    for (let j = ranges[i + 1]; j < ranges[i + 2]; j += 3) {
+      const a = index[j] * 3, b = index[j + 1] * 3, c = index[j + 2] * 3;
+      const dx = x - p[a], dz = z - p[a + 2];
+      const cx = p[c] - p[a], cz = p[c + 2] - p[a + 2];
+      const u = dz * cx - dx * cz;
+      if (u < 0) continue;
+      const bx = p[b] - p[a], bz = p[b + 2] - p[a + 2];
+      const v = dx * bz - dz * bx;
+      if (v < 0) continue;
+      const area = bz * cx - bx * cz;
+      if (area <= 0 || u + v > area) continue;
+      const base = p[a + 1];
+      const height = base + ((p[b + 1] - base) * u + (p[c + 1] - base) * v) / area;
+      if (height > contact.height) {
+        contact.height = height;
+        contact.surface = surface;
+      }
     }
   }
   return contact;
@@ -162,11 +196,17 @@ export function pavedHeight(scene, x, y) {
   return surface && surface !== 'grass' ? height : null;
 }
 
+export function grassHeight(scene, x, y) {
+  const { surface, height } = wheelContact(scene, x, -y);
+  return surface === 'grass' ? height : null;
+}
+
 export function surfaceHeight(circuit, projection, x, y) {
   if (circuit.scene && x !== undefined && y !== undefined) {
     const height = wheelContact(circuit.scene, x, -y).height;
     if (height > -Infinity) return height;
   }
+  if (projection.pit) return projection.pit.h + .02;
   const { track, halfWidth, kerbWidth, trackH, curb } = circuit;
   const { s, d, i0, t } = projection;
   const h = trackH(s);
@@ -186,8 +226,9 @@ export function surfaceHeight(circuit, projection, x, y) {
     }
     const width = (1 - t) * apronWidth(circuit, i0, side) + t * apronWidth(circuit, i1, side);
     const edge = offset - kerbWidth;
-    if (edge < width - .16) return h + .023 - .008 * edge / (width - .16);
-    if (edge <= width) return h + .01 + .005 * (width - edge) / .16;
+    const inset = apronInset(width);
+    if (edge < width - inset) return h + .023 - .008 * edge / (width - inset);
+    if (edge <= width) return h + .01 + .005 * (width - edge) / inset;
   }
   if (offset <= 0) return h + .02;
   if (offset <= .35) return h + .02 - .011 * offset / .35;

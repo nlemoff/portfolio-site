@@ -5,10 +5,10 @@ import { prepareWind, randomSequence } from './graphics.js';
 
 const woodland = {
   ridge:     { count: 3600, pine: .33, gap: -.44, scale: 1,    tint: [.96, .95, 1.17] },
-  michigan:  { count:  800, pine: .06, gap:  .83, scale: .68,  tint: [.95, 1, 1.28] },
-  spa:       { count: 5300, pine: .84, gap: -1.1, scale: 1.18, tint: [.71, .90, 1.31] },
-  monza:     { count: 3950, pine: .19, gap: -.89, scale: 1.1,  tint: [.83, .87, 1.04] },
-  donington: { count: 2700, pine: .11, gap:  .15, scale: .91,  tint: [.78, 1, 1.24] },
+  michigan:  { count:  540, pine: .06, gap:  .83, scale: .68,  tint: [.9, .97, 1.15], gold: .57 },
+  spa:       { count: 5300, pine: .84, gap: -1.1, scale: 1.18, tint: [.76, .92, 1.23], gold: 1.7 },
+  monza:     { count: 3950, pine: .19, gap: -.89, scale: 1.1,  tint: [.88, .92, 1.04], gold: 1.1 },
+  donington: { count: 2700, pine: .11, gap:  .15, scale: .91,  tint: [.92, .97, 1.13], gold: 1.38 },
 };
 
 // Keep soft shade under each crown beyond the range of the moving shadow map.
@@ -266,6 +266,12 @@ export function plantForest(circuit) {
       color.r *= 1.08 + 1.38 * gold;
       color.g *= 1.01 + .095 * gold;
       color.b *= 1.08 - .20 * gold;
+    } else if (!pine && !shrub && !autumn) {
+      const slope = .48 * Math.sin(x * .036 + y * .014) + .38 * Math.cos(y * .055 - x * .018);
+      const gold = profile.gold * THREE.MathUtils.smoothstep(slope + warmth, model.name === 'oak' ? .16 : -.14, 1.03);
+      color.r *= 1 + gold;
+      color.g *= 1 - gold * (model.name === 'maple' ? .17 : .046);
+      color.b *= 1 - .14 * gold;
     }
     if (model.name === 'birch' || model.name === 'maple') color.b *= 1.86;
     color.multiplyScalar(brightness);
@@ -314,6 +320,16 @@ export function plantForest(circuit) {
     plant(tree(), x, y, (10 + random() * 13) * profile.scale, near);
     if (near.d < 96 && random() < .42) bush(x + 2.4, y + 1.7, 2.3 + random() * 2.6);
   }
+  // The oval has a stand to the north and windbreaks along the two turns and the back straight.
+  if (trackId === 'michigan') {
+    for (let i = 0; i < 260; i++) {
+      const along = i < 140 ? i * 4 - 280 : i % 60 * 4 - 105;
+      const depth = 16 * Math.sin(i * .061) + 9 * Math.sin(i * .19) + 27 * random();
+      const x = i < 140 ? along : (i < 200 ? -1 : 1) * (302 + depth);
+      const y = i < 140 ? -133 - depth : along;
+      plant(tree(), x, y, 11 + 6 * random() + 3 * Math.sin(i * .131), land.nearest(x, y));
+    }
+  }
   // Shorter plants fill the clearings and the space below exposed roots on the banks.
   const count = instances.length;
   for (let i = 0; i < count; i++) {
@@ -322,6 +338,16 @@ export function plantForest(circuit) {
     const x = matrix.elements[12], y = -matrix.elements[14];
     if (land.nearest(x, y).d > 65) continue;
     for (let k = 0; k < 3; k++) bush(x + 10 * (random() - .5), y + 10 * (random() - .5), 1.2 + 1.9 * random());
+  }
+  // Young firs and hazel cover the open slope above the downhill bend at Spa.
+  if (trackId === 'spa') {
+    for (let i = 391; i < 443; i += 2) {
+      const p = land.at(i, 25 + 23 * random());
+      plant(models.fir, p.x, p.y, 5 + 6 * random(), land.nearest(p.x, p.y));
+      const edge = land.at(i, 21 + 11 * random());
+      bush(edge.x, edge.y, 2.1 + 2.7 * random());
+      bush(edge.x + 4 * random(), edge.y - 4 * random(), 1.4 + 1.9 * random());
+    }
   }
   shadeCanopies(instances, sun, light.userData.contrast);
   drawPlants(circuit, groups, light, sun);
