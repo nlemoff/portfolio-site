@@ -1783,6 +1783,8 @@ test('The sign posts and the fence brackets stay behind the collision rails', as
         }
       }
       const signs = scene.getObjectByName('Circuit markers'), posts = scene.getObjectByName('Fence posts');
+      const steel = signs.children.find(mesh => mesh.material.map?.name === 'rail');
+      if (!steel || signs.children.length !== 2) throw Error('Check the sign faces and the steel mounts.');
       signs.updateMatrixWorld(true);
       for (const sign of signs.children) check(sign, sign.matrixWorld);
       for (let i = 0; i < posts.count; i++) {

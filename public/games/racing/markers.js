@@ -85,13 +85,14 @@ function signFace(label, side) {
   return plane;
 }
 
-export function buildMarkers({ scene, track, trackId, wallAt, land }) {
+export function buildMarkers({ scene, track, trackId, wallAt, land, surfaces }) {
   const course = courses[trackId];
   const group = new THREE.Group();
   group.name = 'Circuit markers';
   const faces = new THREE.MeshLambertMaterial({ map: signAtlas(trackId) });
-  const steel = new THREE.MeshLambertMaterial({ color: 0x616970 });
+  const steel = new THREE.MeshLambertMaterial({ color: 0xced4db, map: surfaces.rail });
   const cube = new THREE.BoxGeometry();
+  const signs = new Map();
   const sample = meters => Math.round(meters / track.ds);
   const outside = k => track.K[k] > 0 ? -1 : 1;
   const scale = trackId === 'michigan' ? .72 : 1;
@@ -114,29 +115,33 @@ export function buildMarkers({ scene, track, trackId, wallAt, land }) {
     const eye = land.at(k - sample(32), 0);
     const yaw = alongRail ? railYaw(k, side) : Math.atan2(eye.x - a.x, a.y - eye.y);
     const center = (alongRail ? 1.72 : 2.07) * scale;
-    const face = new THREE.Mesh(signFace(label, side), faces);
+    const key = turn && side < 0 ? 'left' : label;
+    if (!signs.has(key)) signs.set(key, signFace(label, side));
+    const face = new THREE.Mesh(signs.get(key), faces);
     face.position.set(a.x, a.h + center, -a.y);
     face.rotation.y = yaw;
     face.scale.set(width, height, 1);
     face.receiveShadow = true;
     group.add(face);
-    const backing = new THREE.Mesh(cube, steel);
-    backing.position.copy(face.position);
-    backing.rotation.y = yaw;
-    backing.translateZ(-.04);
-    backing.scale.set(width + .03, height + .03, .07);
-    backing.castShadow = backing.receiveShadow = true;
-    group.add(backing);
+    function mount(x, y, z, w, h, depth) {
+      const part = new THREE.Mesh(cube, steel);
+      part.position.copy(face.position);
+      part.rotation.y = yaw;
+      part.translateX(x).translateZ(z);
+      part.position.y += y;
+      part.scale.set(w, h, depth);
+      part.castShadow = part.receiveShadow = true;
+      group.add(part);
+    }
+    // Two channels carry the sign. The clamps wrap around the rear of each post.
+    mount(0, 0, -.019, width + .03, height + .03, .028);
+    for (const y of [-.32 * height, .32 * height]) {
+      mount(0, y, -.055, width * .94, .072, .044);
+      for (const x of [-.32, .32]) mount(x * width, y, -.12, .11, .05, .091);
+    }
     for (const x of [-.32, .32]) {
-      const post = new THREE.Mesh(cube, steel);
-      post.position.copy(backing.position);
-      post.rotation.y = yaw;
-      post.translateX(x * width);
-      post.translateZ(-.08);
-      post.position.y = a.h + center / 2 - .1;
-      post.scale.set(.075, center + .2, .075);
-      post.castShadow = post.receiveShadow = true;
-      group.add(post);
+      const top = .39 * height;
+      mount(x * width, (top - center - .2) / 2, -.1145, .075, center + top + .2, .075);
     }
   }
 
