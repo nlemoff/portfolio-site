@@ -3382,15 +3382,7 @@ function tick(now) {
   }
   if (moving) spray.update(dt, car3.g.position, circuitLight.lightSpray);
   const view = cameraView(G);
-  const driverView = view === 'Driver';
-  const onboard = driverView || view === 'Onboard';
-  car3.helm.visible = !driverView;
   const head = driverMotion.update(T, subject, frameTime);
-  poseDriver(car3, subject.delta, head);
-  car3.updateBlink?.(subject, frameTime);
-  car3.torso.forEach(o => o.visible = !driverView);
-  if (onboard || view === 'Orbit' || G.photo) updateDash(car3, v * 3.6, subject.rpm, { timeMs: G.t * 1000, throttle: subject.thr, brake: subject.brk, reverse: subject.rev });
-  car3.tsal.material.emissiveIntensity = (G.mode === 'racing' || replay) && G.t % .25 < .125 ? 4 : 0;
   const cut = updateRaceCamera(G, subject, car3, moving ? dt : 0, head);
   if (AU.on) {
     if (moving && G.mode !== 'results') AU.vehicle.update(subject, view, camera.position, T.L, prefs.handling, {
@@ -3436,6 +3428,16 @@ function tick(now) {
     skippedTime += dt;
     return;
   }
+  // The camera follows head motion on every step. Only a new image needs the suit and steering display.
+  const driverView = view === 'Driver';
+  car3.helm.visible = !driverView;
+  poseDriver(car3, subject.delta, head);
+  car3.updateBlink?.(subject, frameTime);
+  car3.torso.forEach(o => o.visible = !driverView);
+  if (driverView || view === 'Onboard' || view === 'Orbit' || G.photo) {
+    updateDash(car3, v * 3.6, subject.rpm, { timeMs: G.t * 1000, throttle: subject.thr, brake: subject.brk, reverse: subject.rev });
+  }
+  car3.tsal.material.emissiveIntensity = (G.mode === 'racing' || replay) && G.t % .25 < .125 ? 4 : 0;
   const shadowDetail = prefs.ultra ? 2048 : quality === 0 ? 1024 : 0;
   // A skipped frame can contain the first pose after a restart or a graphics reset.
   if (!parked || skippedTime) carShadow.draw(car3, circuitLight.sun, shadowDetail, floodlights);

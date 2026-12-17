@@ -2473,6 +2473,7 @@ test('A busy GPU does not stop the pedals, simulation, or speed display', async 
   const state = () => page.evaluate(() => ({
     frames: window.__racing.renderer.info.render.frame, time: window.__racing.G.t,
     speed: Number(document.getElementById('spd').textContent),
+    steering: window.__racing.car3.sw.userData.steering, dash: window.__racing.car3.dash.speed,
   }));
   await page.keyboard.down('ArrowUp');
   await page.clock.runFor(96);
@@ -2480,18 +2481,26 @@ test('A busy GPU does not stop the pedals, simulation, or speed display', async 
   // A resize and a camera change must not discard the outstanding GPU fences.
   await page.evaluate(() => window.dispatchEvent(new Event('resize')));
   await page.keyboard.press('c');
+  await page.keyboard.press('c');
+  await page.keyboard.press('c');
+  await page.keyboard.down('ArrowLeft');
   await page.clock.runFor(384);
   const later = await state();
   assert.equal(busy.frames, 3);
   assert.equal(later.frames, busy.frames);
-  assert.equal(await page.evaluate(() => window.__racing.G.camMode), 1);
+  assert.equal(await page.evaluate(() => window.__racing.G.camMode), 3);
+  assert.equal(later.steering, busy.steering);
+  assert.equal(later.dash, busy.dash);
   assert.ok(later.time - busy.time > .38 && later.speed > busy.speed);
   await page.evaluate(() => {
     const gl = window.__racing.renderer.getContext();
     gl.clientWaitSync = () => gl.ALREADY_SIGNALED;
   });
   await page.clock.runFor(32);
-  assert.equal((await state()).frames, later.frames + 2);
+  const resumed = await state();
+  assert.equal(resumed.frames, later.frames + 2);
+  assert.notEqual(resumed.steering, busy.steering);
+  assert.ok(resumed.dash > busy.dash);
 });
 
 test('Ultra uses the native 4K buffer and the pause menu restores Auto', async t => {
