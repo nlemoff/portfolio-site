@@ -104,6 +104,31 @@ test('A front wing corner hits the short joint across a fold in Michigan', () =>
   }
 });
 
+test('The rear tire clears the inside rail in a slide at the Spa hairpin', () => {
+  const model = createModel();
+  model.loadLayout('spa');
+  model.prefs.handling = 'simulation';
+  model.applyCar('sn3');
+  const { track, car } = model;
+  const point = k => {
+    const offset = track.edges.wallAt(k, -1);
+    return { x: track.X[k] - offset * track.NX[k], y: track.Y[k] - offset * track.NY[k] };
+  };
+  const a = point(757), b = point(763);
+  const psi = Math.atan2(b.y - a.y, b.x - a.x);
+  const nx = -Math.sin(psi), ny = Math.cos(psi);
+  model.placeCar(758);
+  Object.assign(car, {
+    x: a.x + .935 * nx + .105 * ny, y: a.y + .935 * ny - .105 * nx, psi, vx: 15, vy: -3.8,
+  });
+  model.syncWheels();
+  for (let i = 0; i < 20 && !car.impact; i++) model.physStep(1 / 240, coast);
+  assert.ok(car.impact > 3 && car.vy > 0);
+  // The upper sidewall reaches 784.1 mm from the center of the SN3 during this slide.
+  const gap = (car.x - a.x) * nx + (car.y - a.y) * ny;
+  assert.ok(gap >= .785 && gap < .8);
+});
+
 test('A single displacement across the wall cannot put the car outside it', () => {
   const model = createModel();
   model.loadLayout('ridge');

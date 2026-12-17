@@ -201,7 +201,12 @@ function barrierContacts(track, nearbyRails) {
     const steering = Math.max(Math.abs(frontWheelAngle(vehicle, car.delta, 0)), Math.abs(frontWheelAngle(vehicle, car.delta, 1)));
     const pivot = id === 'sn3' ? .082 : .086;
     const tire = tw / 2 - pivot + (pivot + .1) * Math.cos(steering) + rw * Math.sin(steering);
-    width = Math.max(.702, tire, rearWidth) + clearance + rw * Math.abs(roll);
+    // On the inside of a turn, the bank can tilt the upper sidewall toward the rail.
+    // Limit the extra tilt to the value at half the turn radius. Allow 5 mm for sidewall flex.
+    const k = car.idx;
+    const offset = (car.x - track.X[k]) * track.NX[k] + (car.y - track.Y[k]) * track.NY[k];
+    const bank = Math.max(0, Math.min(1, 2 * offset * track.K[k]));
+    width = Math.max(.702, tire, rearWidth) + clearance + .005 + rw * (Math.abs(roll) + 3 * bank * Math.abs(slope));
   }
 
   return function resolve(car, vehicle, dx, dy) {
