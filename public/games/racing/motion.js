@@ -311,6 +311,17 @@ export function createCameraEffects(renderer, camera, afterExposure) {
     }
     renderer.setRenderTarget(hdr);
   }
+  function drawScreen(pass) {
+    // Both screen passes cover the full display without a depth test. The next reflection needs depth again.
+    const clearDepth = renderer.autoClearDepth;
+    renderer.setRenderTarget(null);
+    try {
+      renderer.autoClearDepth = false;
+      renderer.render(pass, camera);
+    } finally {
+      renderer.autoClearDepth = clearDepth;
+    }
+  }
   function finish() {
     if (!hdr || renderer.getRenderTarget() !== hdr) return;
     // After the resolve, r170 leaves the separate multisample buffer bound for writes.
@@ -324,9 +335,8 @@ export function createCameraEffects(renderer, camera, afterExposure) {
     try {
       if (!lensEnabled) {
         // The photo pass can also convert a single frame without lens effects.
-        renderer.setRenderTarget(null);
         uniforms.negative.value = hdr.texture;
-        renderer.render(printPass, camera);
+        drawScreen(printPass);
         return;
       }
       extent.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5]);
@@ -354,11 +364,9 @@ export function createCameraEffects(renderer, camera, afterExposure) {
           renderer.autoClear = clear;
           uniforms.weight.value = 1;
         }
-        renderer.setRenderTarget(null);
-        renderer.render(printPass, camera);
+        drawScreen(printPass);
       } else {
-        renderer.setRenderTarget(null);
-        renderer.render(exposurePass, camera);
+        drawScreen(exposurePass);
         afterExposure(hdr.texture);
       }
     } finally {

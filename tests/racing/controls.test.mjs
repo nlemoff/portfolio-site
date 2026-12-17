@@ -2178,7 +2178,12 @@ test('The lens keeps its resolved image and only the mip levels that it samples'
     const effects = createCameraEffects(renderer, camera, () => {});
     effects.install(scene);
     renderer.setDrawingBufferSize(97, 65, 1);
-    const discarded = [], invalidate = gl.invalidateFramebuffer;
+    const discarded = [], screenClears = [], invalidate = gl.invalidateFramebuffer;
+    const render = renderer.render;
+    renderer.render = function (object, view) {
+      if (object.isMesh && !renderer.getRenderTarget()) screenClears.push(renderer.autoClearDepth);
+      return render.call(this, object, view);
+    };
     gl.invalidateFramebuffer = function (target, attachments) {
       if (target === gl.DRAW_FRAMEBUFFER && attachments.includes(gl.COLOR_ATTACHMENT0)) {
         discarded.push(gl.getParameter(gl.SAMPLES));
@@ -2198,17 +2203,21 @@ test('The lens keeps its resolved image and only the mip levels that it samples'
     } finally {
       gl.invalidateFramebuffer = invalidate;
       renderer.setRenderTarget = set;
+      renderer.render = render;
     }
     renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(light).__webglTexture);
     const last = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL);
     renderer.state.unbindTexture();
     effects.release();
     effects.disposePasses();
-    return { last, discarded, samples, direct: renderer.extensions.has('WEBGL_multisampled_render_to_texture'),
+    return { last, discarded, samples, screenClears, restored: renderer.autoClearDepth,
+      direct: renderer.extensions.has('WEBGL_multisampled_render_to_texture'),
       error: gl.getError() };
   });
   assert.equal(result.error, 0);
   assert.equal(result.last, 4);
+  assert.deepEqual(result.screenClears, [false]);
+  assert.ok(result.restored);
   assert.deepEqual(result.discarded, result.samples && !result.direct ? [result.samples] : []);
 });
 
