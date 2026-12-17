@@ -730,7 +730,7 @@ function vergeMaterial(surfaces) {
   return material;
 }
 
-// The upper bank at a hairpin must follow the rail across any skipped samples.
+// At a tight bend the rail can skip several road samples. The verge must follow it even on level ground.
 function bankSections(circuit, side) {
   const { track, land, halfWidth, kerbWidth, scales } = circuit;
   const { N, X, Y, H, NX, NY } = track;
@@ -739,7 +739,7 @@ function bankSections(circuit, side) {
   for (let i = 0; i < samples.length; i++) {
     const a = samples[i], b = samples[(i + 1) % samples.length];
     const count = (b - a + N) % N;
-    if (count <= 1 || Math.abs(H[b] - H[a]) <= .12) continue;
+    if (count <= 1) continue;
     bank ??= { X: X.slice(), Y: Y.slice(), H: H.slice(), NX, NY, crossSlope: new Float32Array(N) };
     const start = land.at(a, side * land.wallAt(a, side)), end = land.at(b, side * land.wallAt(b, side));
     // The apron can turn through a hairpin in a fraction of the centerline distance.

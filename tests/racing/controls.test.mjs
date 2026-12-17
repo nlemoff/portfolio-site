@@ -643,6 +643,20 @@ test('The verge at the Spa hairpin meets the rail below the upper bank', async t
   assert.ok(Math.abs(result.apron - result.verge) < .015);
 });
 
+test('The verge follows the rail through tight turns on level ground', async t => {
+  const page = await openGame(t);
+  const contacts = [];
+  // The right front tire of the SN4 lost contact here between two rail supports.
+  for (const [track, x, y] of [['monza', 76.33, 163.78], ['michigan', -206.51, 26.42]]) {
+    await page.locator(`[data-track="${track}"]`).click();
+    await page.locator('#watchSim').click();
+    await page.clock.runFor(80);
+    contacts.push(await page.evaluate(([x, y]) => window.__racing.T.surfaceAt(x, y), [x, y]));
+    await page.locator('#exitReplay').click();
+  }
+  assert.deepEqual(contacts, ['grass', 'grass']);
+});
+
 test('The drains sit above the concrete shoulder without a change to tire contact', async t => {
   const page = await openGame(t);
   for (const track of ['spa', 'ridge']) {
