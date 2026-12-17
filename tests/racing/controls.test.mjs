@@ -121,8 +121,12 @@ async function loadGame(t, options = {}) {
 
 async function openGame(t, options) {
   const page = await loadGame(t, options);
-  // Keep the input loop and the physics active. The race test covers WebGL.
-  await page.evaluate(() => { window.__racing.renderer.render = () => {}; });
+  // Three.js renders the environment map during compilation. The controls tests omit both operations.
+  await page.evaluate(() => {
+    const { renderer } = window.__racing;
+    renderer.render = () => {};
+    renderer.compile = () => new Set();
+  });
   return page;
 }
 
@@ -459,7 +463,6 @@ test('The grid waits for a pending shader without a synchronous draw', async t =
       isReady() { shader.polls++; return shader.ready; },
       getUniforms() { shader.reads++; },
     });
-    renderer.compile = () => new Set();
     await document.documentElement.requestFullscreen();
   });
   await page.clock.runFor(1800);
