@@ -40,9 +40,9 @@ function rearAxle(w, left, right, rotor, lockLimit) {
 export function createDriveline({ car, vehicle, wheelX, wheelY, wheelInertia, motorInertia, differential, resistance }) {
   const wheels = Array.from({ length: 4 }, () => ({
     cos: 1, sin: 0, grip: 0, limit: 0, stiffness: 0, uncappedStiffness: 0, reference: 0, force: 0,
-    inertia: 0, momentum: 0, brake: 0,
+    inertia: 0, momentum: 0, brake: 0, initialSpeed: 0,
   }));
-  const loads = { x: 0, y: 0, yaw: 0 };
+  const loads = { x: 0, y: 0, yaw: 0, driveTorque: 0 };
 
   function contact(i, cos, sin, grip, stiffness) {
     const tire = wheels[i];
@@ -50,30 +50,23 @@ export function createDriveline({ car, vehicle, wheelX, wheelY, wheelInertia, mo
     tire.sin = sin;
     tire.grip = grip;
     tire.limit = Math.sqrt(Math.max(0, grip * grip - car.Ft[i] * car.Ft[i]));
-    tire.force = car.Fl[i];
     // Match the exponential slip decay of a free wheel with the same local tire stiffness.
-    tire.stiffness = stiffness > 0 ? stiffness / -Math.expm1(-stiffness / wheelInertia) - wheelInertia : 0;
-    tire.uncappedStiffness = tire.stiffness;
+    tire.uncappedStiffness = stiffness > 0 ? stiffness / -Math.expm1(-stiffness / wheelInertia) - wheelInertia : 0;
   }
 
-  function advance(dt, driveTorque, brakeTorque, fx, fy, yaw) {
-    const { rw, G, bias, m, Iz } = vehicle;
-    const { w, r, vx, vy } = car;
-    const dvx = dt * (fx / m + r * vy), dvy = dt * (fy / m - r * vx), dr = dt * yaw / Iz;
+  function solveWheels(dt, driveTorque) {
+    const { rw, G } = vehicle;
+    const { w } = car;
     const rotor = motorInertia * G * G / 4;
-    const axle = rotor * (w[2] + w[3]) + dt * driveTorque / 2;
+    const axle = rotor * (wheels[2].initialSpeed + wheels[3].initialSpeed) + dt * driveTorque / 2;
     const ramp = driveTorque >= 0 ? differential.lockOn : differential.lockOff;
     const lockLimit = dt * (differential.pre + ramp * Math.abs(driveTorque)) / 2;
     for (let i = 0; i < 4; i++) {
       const tire = wheels[i];
-      // Predict the local change in road speed from translation and yaw.
-      const dv = (dvx - dr * wheelY[i]) * tire.cos + (dvy + dr * wheelX[i]) * tire.sin;
-      tire.reference = w[i] + dv / rw;
+      tire.force = car.Fl[i];
+      tire.stiffness = tire.uncappedStiffness;
       tire.inertia = wheelInertia + tire.stiffness;
-      tire.momentum = wheelInertia * w[i] + tire.stiffness * tire.reference - dt * rw * tire.force + (i < 2 ? 0 : axle);
-      const brake = brakeTorque * (i < 2 ? bias : 1 - bias) / 2 * car.abs[i];
-      const rolling = resistance * car.Fz[i] * rw * (car.off[i] ? 6 : 1);
-      tire.brake = dt * (brake + rolling);
+      tire.momentum = wheelInertia * tire.initialSpeed + tire.stiffness * tire.reference - dt * rw * tire.force + (i < 2 ? 0 : axle);
     }
 
     // A rear tire can leave its grip limit when the other wheel changes speed.
@@ -108,6 +101,33 @@ export function createDriveline({ car, vehicle, wheelX, wheelY, wheelInertia, mo
       }
       if (!limitsChanged) break;
     }
+  }
+
+  function advance(dt, driveTorque, brakeTorque, fx, fy, yaw) {
+    const { rw, bias, m, Iz } = vehicle;
+    const { w, r, vx, vy } = car;
+    const dvx = dt * (fx / m + r * vy), dvy = dt * (fy / m - r * vx), dr = dt * yaw / Iz;
+    for (let i = 0; i < 4; i++) {
+      const tire = wheels[i];
+      // Predict the local change in road speed from translation and yaw.
+      const dv = (dvx - dr * wheelY[i]) * tire.cos + (dvy + dr * wheelX[i]) * tire.sin;
+      tire.initialSpeed = w[i];
+      tire.reference = w[i] + dv / rw;
+      const brake = brakeTorque * (i < 2 ? bias : 1 - bias) / 2 * car.abs[i];
+      const rolling = resistance * car.Fz[i] * rw * (car.off[i] ? 6 : 1);
+      tire.brake = dt * (brake + rolling);
+    }
+    const initialSpeed = (w[2] + w[3]) / 2;
+    solveWheels(dt, driveTorque);
+    // A spinning axle can gain substantial speed in one step. Limit the work
+    // at the mean shaft speed, then solve again with the corrected impulse.
+    const meanSpeed = initialSpeed / 2 + (w[2] + w[3]) / 4;
+    const power = vehicle.Pmech * vehicle.eta;
+    if (driveTorque > 0 && driveTorque * meanSpeed > power) {
+      driveTorque = power / meanSpeed;
+      solveWheels(dt, driveTorque);
+    }
+    loads.driveTorque = driveTorque;
     // Apply the equal and opposite contact impulse to the chassis.
     for (let i = 0; i < 4; i++) {
       const tire = wheels[i];

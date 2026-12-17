@@ -29,7 +29,7 @@ test('Both SN5 front wheels turn progressively up to the steering stop', () => {
 });
 
 const dt = 1 / 240;
-const vehicle = { rw: .2, G: 3, bias: .55, m: 300, Iz: 89 };
+const vehicle = { rw: .2, G: 3, bias: .55, m: 300, Iz: 89, Pmech: Infinity, eta: 1 };
 const wheelInertia = .18, motorInertia = .0383;
 const rearInertia = wheelInertia + motorInertia * vehicle.G ** 2 / 2;
 
@@ -66,6 +66,20 @@ test('The rear brakes decelerate the wheels and the motor in both directions', (
     for (const w of car.w.slice(0, 2)) near(w, sign * (100 - dt * torque * vehicle.bias / (2 * wheelInertia)));
     for (const w of car.w.slice(2)) near(w, sign * (100 - dt * torque * (1 - vehicle.bias) / (2 * rearInertia)));
   }
+});
+
+test('The motor cannot add more energy than its power limit during rapid wheelspin', () => {
+  const motor = { ...vehicle, Pmech: 50_000, eta: .95 };
+  const { car, drive, contact } = fixture({ vehicle: motor });
+  const before = car.w[2];
+  const available = motor.Pmech * motor.eta;
+  contact();
+  const result = drive.advance(dt, available / before, 0, 0, 0, 0);
+  const after = car.w[2];
+  const energy = rearInertia * (after ** 2 - before ** 2);
+  assert.ok(energy <= available * dt);
+  assert.ok(energy > available * dt * .999);
+  near(energy, result.driveTorque * (before + after) * .5 * dt);
 });
 
 test('Brakes can stop one rear wheel without reversing it or locking the other wheel', () => {

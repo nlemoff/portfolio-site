@@ -33,6 +33,23 @@ test('Only forces at the pavement shift weight between the axles on a level road
   }
 });
 
+test('The SN5 can spin its wheels on grass and regain grip after throttle release', () => {
+  const { car, VP, physStep } = rollingStart('sn5', .35);
+  car.off.fill(1);
+  let peak = 0;
+  for (let i = 0; i < 240; i++) {
+    const energy = car.energy;
+    physStep(dt, { delta: 0, thr: i < 217 ? 1 : 0, brake: 0 }, true);
+    peak = Math.max(peak, (car.energy - energy) / dt);
+  }
+  assert.ok(peak <= VP.Pmax + .001 && peak > VP.Pmax * .99);
+  assert.ok(car.rpm > 5000 && car.vx * 3.6 < 10);
+  assert.equal(car.thr, 0);
+  for (let i = 0; i < 240; i++) physStep(dt, { delta: 0, thr: 0, brake: 0 }, true);
+  assert.ok(Math.max(...car.kap.map(Math.abs)) < .1);
+  assert.ok(car.rpm < 1000);
+});
+
 test('The SN3 settles after a short turn with the pedals released', () => {
   for (const sign of [-1, 1]) {
     const { car, physStep } = rollingStart('sn3', 30);

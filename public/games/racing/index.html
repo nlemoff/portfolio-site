@@ -1313,6 +1313,7 @@ function advanceCar(dt, inp, free) {
     Mz = -VP.Iz * c.r / dt;
   } else if (simulation) {
     const loads = driveline.advance(dt, Ta, Tb, Fx, Fy, Mz);
+    Ta = loads.driveTorque;
     Fx = loads.x; Fy = loads.y; Mz = loads.yaw;
   }
   c.power = Ta / VP.G / VP.eta * shaftSpeed;
