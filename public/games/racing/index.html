@@ -3411,8 +3411,10 @@ function keyLock(v) {
 function keySteer(d, key, v, dt) {
   const beta = Math.atan2(car.vy, Math.max(Math.abs(car.vx), 0.5)), lock = keyLock(v);
   const lim = Math.min(DELTA_MAX, lock + (v > 3 && key * beta > 0 ? Math.abs(beta) : 0));
-  // A slower input at speed on damp asphalt reduces abrupt load transfer under braking.
-  const turnTime = v <= 15 ? .3 : prefs.handling === 'damp' ? .55 : .45;
+  // Blend the steering rates so a held key does not change gain abruptly during braking.
+  const turnTime = isSimulation()
+    ? lerp(.3, prefs.handling === 'damp' ? .55 : .45, smooth(12, 16, v))
+    : v <= 15 ? .3 : .45;
   const tgt = key * lim, back = Math.abs(tgt) < Math.abs(d) || tgt * d < 0;
   const rate = clamp(lock / turnTime, .2, 1.4) * (back ? 2.5 : 1);
   return d + clamp(tgt - d, -rate * dt, rate * dt);

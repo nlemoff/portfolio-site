@@ -1412,6 +1412,32 @@ test('Raw keyboard input takes longer to reach full steering at speed on damp as
   assert.ok(Math.abs(slowDamp - slow) <= 1);
 });
 
+test('A 50 ms steering press changes smoothly through 15 m/s on dry and damp pavement', async t => {
+  const page = await openGame(t);
+  const samples = await page.evaluate(() => {
+    const { G, car, inputs, prefs, applyCar } = window.__racing;
+    G.mode = 'racing';
+    prefs.aid = false;
+    function press(speed) {
+      car.vx = speed;
+      dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD' }));
+      let angle;
+      for (let i = 0; i < 12; i++) angle = inputs(1 / 240).delta;
+      dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD' }));
+      inputs(1);
+      return Math.abs(angle);
+    }
+    return ['simulation', 'damp'].map(handling => {
+      prefs.handling = handling;
+      applyCar('sn5');
+      return { handling, below: press(14.99), above: press(15.01) };
+    });
+  });
+  for (const { handling, below, above } of samples) {
+    assert.ok(above > 0 && Math.abs(above - below) < .01 * below, handling + ' ' + below + ' vs ' + above);
+  }
+});
+
 test('Steering damping depends on wheel speed at each update rate', async t => {
   const page = await openGame(t);
   const torque = await page.evaluate(() => {
