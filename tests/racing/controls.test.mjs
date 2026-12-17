@@ -1663,6 +1663,31 @@ test('The main view checks hills in the first quarter of a long sight line', asy
   assert.deepEqual(result, [true, false]);
 });
 
+test('The hill test checks a new sight line after a camera move', async t => {
+  const page = await openGame(t);
+  const result = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { terrainQueries } = await import('./circuit.js');
+    const land = terrainQueries(window.__racing.T, 'ridge');
+    const points = land.terrain.attributes.position;
+    for (let i = 0; i < points.count; i++) {
+      const x = points.getX(i), z = points.getZ(i);
+      points.setY(i, x >= 3 && z <= -30 && z >= -51 ? 18 : 0);
+    }
+    const hill = land.createHillTest(), eye = new THREE.Vector3();
+    const tree = new THREE.Sphere(new THREE.Vector3(1.5, 2, -320), 2);
+    const clearAt = new Float64Array(3).fill(-Infinity);
+    const hides = (x, y) => hill.hides(eye.set(x, y, 0), tree, true, clearAt, 0);
+    const start = hides(-1.5, 2), anchor = clearAt[0];
+    const nextCell = hides(1.5, 2), sameAnchor = clearAt[0] === anchor;
+    const blocked = hides(4.5, 2), above = hides(4.5, 50), below = hides(4.5, 2);
+    return { start, anchor, nextCell, sameAnchor, blocked, above, below };
+  });
+  assert.deepEqual(result, {
+    start: false, anchor: -1.5, nextCell: false, sameAnchor: true, blocked: true, above: false, below: true,
+  });
+});
+
 test('The sign posts and the fence brackets stay behind the collision rails', async t => {
   const page = await openGame(t);
   for (const track of ['ridge', 'michigan', 'monza', 'donington', 'spa']) {

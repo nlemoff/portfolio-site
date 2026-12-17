@@ -154,7 +154,14 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
     // Only the middle level can cast shadows from outside the camera view.
     const shadow = casts[1] ? batch(scene, levels[1].filter(part => part.castShadow), instances, 'shadow') : null;
     const cells = instances.map(cellFor);
-    groups.push({ instances, batches, thresholds, casts, shadow, transition, cells });
+    // A cache entry applies to one fixed sphere. Only the main camera uses this cache.
+    const clearAt = terrain ? new Float64Array(instances.length * 3).fill(-Infinity) : null;
+    // Seats and spectators often occupy one cell for many consecutive instances.
+    const runEnd = new Uint32Array(instances.length);
+    for (let i = cells.length - 1; i >= 0; i--) {
+      runEnd[i] = cells[i] === cells[i + 1] ? runEnd[i + 1] : i;
+    }
+    groups.push({ runEnd, clearAt, instances, batches, thresholds, casts, shadow, transition, cells });
   }
   function addWall(group, width, bottom, top, z, facade) {
     walls.push(wallVolume(group, width, bottom, top, z));
@@ -200,10 +207,13 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
       }
       cell.shadow = shadows && shadows.intersectsSphere(cell.bounds);
     }
-    for (const { instances, batches, thresholds, casts, shadow, transition, cells } of groups) {
+    for (const { runEnd, clearAt, instances, batches, thresholds, casts, shadow, transition, cells } of groups) {
       for (let i = 0; i < instances.length; i++) {
         const cell = cells[i];
-        if (!cell.visible && !cell.shadow) continue;
+        if (!cell.visible && !cell.shadow) {
+          i = runEnd[i];
+          continue;
+        }
         const { bounds, height: size } = instances[i];
         const point = bounds.center;
         if (!cell.visible || (!cell.inside && !frustum.intersectsSphere(bounds)) ||
@@ -218,7 +228,7 @@ export function createScenery(scene, mainCamera, terrain, photoActive) {
         const inShadowMap = casts[level] && cell.shadow && shadows.intersectsSphere(bounds);
         if (depth > 125 && !inShadowMap) {
           if (checkGarage && garage.hides(bounds, .3)) continue;
-          if (hills && terrain.hides(eye, bounds, driving)) continue;
+          if (hills && terrain.hides(eye, bounds, driving, clearAt, 3 * i)) continue;
         }
         // Overlap adjacent meshes only in the main view. Only one mesh casts the shadow.
         let weight = 1;

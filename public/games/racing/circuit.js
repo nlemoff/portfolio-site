@@ -112,7 +112,8 @@ export function terrainQueries(track, trackId) {
     // The low hills at these tracks hide too few objects to justify a test per frame.
     if (trackId === 'michigan' || trackId === 'monza') return null;
     const span = 2, reach = spacing * span;
-    const floor = heights;
+    const floor = heights, peak = new Float32Array(position.count);
+    const drop = .5;
     const grades = new Float32Array(position.count);
     const radiusScale = new Float32Array(position.count);
     const left = east.count / 2 - east.inner, right = east.count / 2 + east.inner;
@@ -123,6 +124,8 @@ export function terrainQueries(track, trackId) {
       const c = position.getY(k + row), d = position.getY(k + row + 1);
       grades[k] = Math.max((a - b) ** 2 + (a - c) ** 2, (d - b) ** 2 + (d - c) ** 2);
       floor[k] = Math.min(a, b, c, d);
+      // Each adjacent cell shares a corner. Its floor cannot exceed this cell's highest corner.
+      peak[k] = Math.max(a, b, c, d);
     }
     // Both triangles in each nearby cell bound the change in terrain height.
     // On a slope of grade g, the vertical clearance for a sphere is its radius times sqrt(1 + g²).
@@ -143,7 +146,12 @@ export function terrainQueries(track, trackId) {
       return true;
     }
     // Each slice through the rays to a sphere is a smaller sphere. Allow for moving limbs and branches.
-    function hides(eye, { center, radius }, driving) {
+    function hides(eye, bounds, driving, clearAt, offset) {
+      // Each sample moves by (1 - t) times the eye displacement. A move of one cell can reach only adjacent cells.
+      if (driving && clearAt && Math.abs(eye.x - clearAt[offset]) <= spacing &&
+          Math.abs(eye.z - clearAt[offset + 2]) <= spacing && eye.y >= clearAt[offset + 1]) return false;
+      let cacheable = driving && !!clearAt;
+      const { center, radius } = bounds;
       const x = eye.x / spacing + east.count / 2, z = eye.z / spacing + south.count / 2;
       const dx = (center.x - eye.x) / spacing, dz = (center.z - eye.z) / spacing;
       const extent = radius + .3, rise = center.y - eye.y;
@@ -151,9 +159,20 @@ export function terrainQueries(track, trackId) {
       const step = driving ? 1 / 16 : 1 / 8, last = driving ? .75 : .625;
       for (let t = driving ? step : .25; t <= last && t * extent < reach; t += step) {
         const i = Math.floor(x + t * dx), j = Math.floor(z + t * dz);
-        if (i < left || i >= right || j < top || j >= bottom) continue;
+        if (i < left || i >= right || j < top || j >= bottom) {
+          cacheable = false;
+          continue;
+        }
         const k = j * row + i;
+        // The radius scale is at least one. A sample can fall no farther than the eye.
+        if (peak[k] <= eye.y + t * (rise + extent) - drop) continue;
+        cacheable = false;
         if (floor[k] > eye.y + t * (rise + extent * radiusScale[k]) + .2) return true;
+      }
+      if (cacheable) {
+        clearAt[offset] = eye.x;
+        clearAt[offset + 1] = eye.y - drop;
+        clearAt[offset + 2] = eye.z;
       }
       return false;
     }
