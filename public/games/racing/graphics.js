@@ -137,20 +137,20 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
     return null;
   }
   function reliefMap(id, current) {
-    if (id !== 'ridge') {
-      current?.dispose();
-      return null;
-    }
-    if (current) return current;
-    const map = read('cascades', '#485663', false, THREE.NoColorSpace);
+    const name = id === 'ridge' ? 'cascades' : id + '-hills';
+    if (current?.name === name) return current;
+    current?.dispose();
+    const map = read(name, '#485663', false, THREE.NoColorSpace);
     map.wrapS = THREE.RepeatWrapping;
     map.anisotropy = 4;
     return map;
   }
-  function masonry(id, current) {
-    const name = { monza: 'banking', donington: 'sandstone' }[id];
+  function venueMap(id, current) {
+    const name = { monza: 'banking', donington: 'sandstone', michigan: 'canopy', spa: 'woodland' }[id];
     if (current?.name === name) return current ?? null;
     current?.dispose();
+    if (name === 'canopy') return read(name, '#e3e3e4');
+    if (name === 'woodland') return read(name, '#454545', true, THREE.NoColorSpace);
     return name ? read(name, '#9e9280', true) : null;
   }
   return {
@@ -160,7 +160,7 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
     probe: read(initial.probe, '#353d47'),
     ridge: mountains(trackId, initial.sky),
     relief: reliefMap(trackId),
-    masonry: masonry(trackId),
+    venue: venueMap(trackId),
     water: null,
     selectSurface(handling) {
       if (handling === 'damp') {
@@ -174,7 +174,7 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
       const { sky, probe } = lightingPreset(id, choice);
       this.ridge = mountains(id, sky, this.ridge);
       this.relief = reliefMap(id, this.relief);
-      this.masonry = masonry(id, this.masonry);
+      this.venue = venueMap(id, this.venue);
       if (this.sky.name !== sky) {
         this.sky.dispose();
         this.sky = panorama(sky);

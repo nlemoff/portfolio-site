@@ -376,7 +376,7 @@ function createWindows(circuit, box, random, rooms = 16) {
 }
 
 // The tension runs from the peak to the four reinforced corners.
-function tentRoof(divisions = 7) {
+function tentRoof(divisions) {
   const points = [], triangles = [], uv = [];
   const half = 3.11;
   const corners = [[-half, half], [half, half], [half, -half], [-half, -half]];
@@ -423,7 +423,7 @@ function tentRoof(divisions = 7) {
   return geometry;
 }
 
-// Each band contains one roof panel and its valance. The outer tents only use the shape.
+// Each band contains one roof panel and its valance.
 function tentFabric() {
   const map = canvasTex(512, 960, (c, w) => {
     for (const [i, color] of ['#20385c', '#eeede7', '#edb138'].entries()) {
@@ -949,7 +949,7 @@ export function* buildVenue(circuit) {
   if (circuit.trackId === 'michigan') {
     paddock(circuit, state, materials);
     yield;
-    buildMichiganEvent(circuit, { roof: tentRoof(), spectators });
+    buildMichiganEvent(circuit, { roof: tentRoof(10), spectators });
   } else {
     grandstand(circuit, state, materials);
     yield;

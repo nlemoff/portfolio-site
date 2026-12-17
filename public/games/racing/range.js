@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { readMesh } from './scenery.js';
+import { buildHills } from './hills.js';
 import { cascades } from './assets/cascades.js';
 
 // Linear skylight and air color for the four Ridge panoramas.
@@ -10,8 +11,10 @@ const atmosphere = {
   twilight: { sky: [.048, .082, .14], air: [.039, .06, .118], density: .041, glare: 0 },
 };
 
-export function buildRange({ scene, sky, surfaces }, sun) {
+export function buildRange(circuit, sun) {
+  const { scene, sky, surfaces } = circuit;
   if (!surfaces.relief) return;
+  if (circuit.trackId !== 'ridge') return buildHills(circuit, sun);
   const preset = atmosphere[sky.name];
   const mesh = new THREE.Mesh(readMesh(cascades), new THREE.ShaderMaterial({
     uniforms: {

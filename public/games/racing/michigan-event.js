@@ -193,9 +193,10 @@ function apron(surfaces) {
   return { add, mesh };
 }
 
-// Pack static parts into one mesh. The equipment has no updates during a lap.
-function equipment() {
+// Pack the rigid parts and the fabric separately. Only the fabric needs UV coordinates.
+function equipment(map = null) {
   const vertices = [], normals = [], colors = [], indices = [];
+  const coordinates = [];
   const cube = new THREE.BoxGeometry(), part = new THREE.Object3D();
   const world = new THREE.Matrix4(), normalMatrix = new THREE.Matrix3(), tint = new THREE.Color();
   const point = new THREE.Vector3(), direction = new THREE.Vector3(), lengthAxis = new THREE.Vector3(0, 0, 1);
@@ -205,7 +206,8 @@ function equipment() {
     world.multiplyMatrices(base, part.matrix);
     normalMatrix.getNormalMatrix(world);
     const start = vertices.length / 3;
-    const { position, normal } = geometry.attributes;
+    const { position, normal, uv } = geometry.attributes;
+    if (map) coordinates.push(...uv.array);
     tint.setHex(color);
     for (let i = 0; i < position.count; i++) {
       point.fromBufferAttribute(position, i).applyMatrix4(world);
@@ -239,10 +241,12 @@ function equipment() {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.Uint8BufferAttribute(colors, 3, true));
+    if (map) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coordinates, 2));
     geometry.setIndex(indices);
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .66, metalness: .09, side: THREE.DoubleSide });
+    const material = new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: map ? .88 : .66,
+      metalness: map ? 0 : .09, side: THREE.DoubleSide });
     const object = new THREE.Mesh(geometry, material);
-    object.name = 'Paddock equipment';
+    object.name = map ? 'Canopy fabric' : 'Paddock equipment';
     object.castShadow = object.receiveShadow = true;
     return object;
   }
@@ -290,10 +294,25 @@ function trailer({ box, beam, place }, parts, x, color, index) {
   box(steel, [x, .19, hitch - 1], [.075, .38, .075]);
 }
 
-function canopy({ box, beam, place }, roof, x, z, color, index) {
+function tentWall() {
+  const wall = new THREE.PlaneGeometry(1, 1, 24, 10);
+  const { position, uv } = wall.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const u = uv.getX(i), v = uv.getY(i);
+    // The top rail and the end posts hold the panel. The lower hem can move.
+    const free = Math.sin(Math.PI * u) * (1 - v);
+    const fold = Math.sin(31 * u - 3 * v) + .45 * Math.sin(56 * u + v);
+    position.setZ(i, -free * (.085 + .045 * fold));
+    position.setY(i, v - .5 + .007 * free * fold);
+  }
+  wall.computeVertexNormals();
+  return wall;
+}
+
+function canopy({ box, beam, fabric, roof, wall }, x, z, color, index) {
   const scale = [.77, .94, .86][index % 3], half = 3.11 * scale, r = half - .12;
   const eave = 2.62 + .08 * (index % 4);
-  place(roof, color, [x, eave, z], [scale, scale, scale]);
+  fabric.place(roof, color, [x, eave, z], [scale, scale, scale]);
   box(color, [x, eave + 1.65 * scale, z], [.14, .13, .14]);
   for (const side of [-1, 1]) {
     box(alloy, [x + side * r, eave - .09, z], [.044, .044, r * 2]);
@@ -329,7 +348,9 @@ function canopy({ box, beam, place }, roof, x, z, color, index) {
     box(alloy, [cart, 1.09, z - .63], [.89, .06, .72]);
     for (let row = 0; row < 5; row++) box(steel, [cart, .27 + row * .16, z - .27], [.77, .028, .04]);
   }
-  if (index % 3) box(index % 2 ? white : color, [x, (eave - .08) / 2, z - r - .05], [r * 2, eave - .12, .014]);
+  if (index % 3) {
+    fabric.place(wall, index % 2 ? white : color, [x, (eave - .04) / 2, z - r - .03], [2 * r, eave - .14, 1]);
+  }
 }
 
 function practiceCones(scene, matrix) {
@@ -359,16 +380,23 @@ function practiceCones(scene, matrix) {
 }
 
 export function buildMichiganEvent({ scene, surfaces }, venue) {
-  const paving = apron(surfaces), kit = equipment(), parts = trailerParts(), roof = venue.roof;
-  let team = 0;
-  for (const lot of lots) {
+  const paving = apron(surfaces), kit = equipment(), parts = trailerParts();
+  const fabric = equipment(surfaces.venue);
+  const tent = { box: kit.box, beam: kit.beam, fabric, roof: venue.roof, wall: tentWall() };
+  function prepare(lot) {
     const base = placement(lot);
     paving.add(lot, base);
     kit.locate(base);
+    fabric.locate(base);
+    return base;
+  }
+  let team = 0;
+  for (const lot of lots) {
+    const base = prepare(lot);
     for (const x of lot.stands) {
       const color = teams[team % teams.length];
       const z = .95 + team % 3;
-      canopy(kit, roof, x, z, team % 3 === 1 ? white : color, team);
+      canopy(tent, x, z, team % 3 === 1 ? white : color, team);
       if (team % 2) {
         venue.spectators.table(base, x - .46, z);
         venue.spectators.table(base, x + .46, z);
@@ -377,13 +405,11 @@ export function buildMichiganEvent({ scene, surfaces }, venue) {
       team++;
     }
   }
-  const base = placement(pad);
-  paving.add(pad, base);
-  kit.locate(base);
-  canopy(kit, roof, -22.8, -9, white, team);
+  const base = prepare(pad);
+  canopy(tent, -22.8, -9, white, team);
   venue.spectators.table(base, -23.26, -9);
   venue.spectators.table(base, -22.34, -9);
-  canopy(kit, roof, 22.8, 8.75, teams[0], team + 1);
+  canopy(tent, 22.8, 8.75, teams[0], team + 1);
   practiceCones(scene, base);
-  scene.add(paving.mesh(), kit.mesh());
+  scene.add(paving.mesh(), kit.mesh(), fabric.mesh());
 }

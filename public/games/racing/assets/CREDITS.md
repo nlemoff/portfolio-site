@@ -43,6 +43,18 @@ The mountains at Ridge use [U.S. Geological Survey elevation data](https://www.u
 The source is the [North Cascades elevation tile](https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n49w122/USGS_13_n49w122.tif) at one-third arc-second resolution.
 The game adapts the heights and the layout for the fictional circuit. It adds rock, snow, vegetation, and light.
 
+The terrain maps for Spa, Donington, Monza, and Michigan use [Copernicus elevation data](https://registry.opendata.aws/copernicus-dem/) and [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access).
+The `*-hills.webp` files adapt the scale, elevation, direction, vegetation, and light for each course.
+They show the regional landscape at the scale of the game.
+
+[Copernicus elevation data license](https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf#page=23)
+
+> produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+[WorldCover 2021 v200](https://doi.org/10.5281/zenodo.7254221) uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+> © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium
+
 The spectator models and textures use [HSRD-100 by Digital Reality Lab](https://www.digitalrealitylab.com/3d-human-datasets/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), modified.
 The [source scans](https://huggingface.co/datasets/digitalrealitylab/HSRD-100) have new texture coordinates, seated poses, clothing colors, and motion.
 The models in `visitors.js` use three mesh resolutions, one color atlas (`visitors.webp`), and one hair mask (`hair.webp`).
@@ -65,6 +77,8 @@ The original steering settings remain available in Original mode.
 
 GPT Image made the vehicle previews from the supplied Berkeley car photos.
 It made the weathered concrete in `banking.webp` for the old Monza circuit.
+It made the woven fabric in `canopy.webp` for the Michigan paddock.
+It made `woodland.webp` for the distant slopes at Spa. The trees near the road have separate 3D models.
 It also made the tool panels in `tool-board.webp` and the twig textures in the `*-sprays.webp` files.
 The surface detail in `paint.webp` comes from a GPT Image texture. The curb shader uses it for paint loss and relief.
 The helmet contains a 3D model with a texture of a fictional adult driver from GPT Image.
