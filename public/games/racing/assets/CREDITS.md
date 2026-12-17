@@ -7,10 +7,10 @@ The reflection maps use the full panoramas. The renderer restores their light le
 | File | Source |
 | --- | --- |
 | `alpine.webp`, `ridgeline.webp` | [Alps Field](https://polyhaven.com/a/alps_field) |
-| `meadow.webp` | [Golden Gate Hills](https://polyhaven.com/a/golden_gate_hills) |
+| `meadow.webp` | [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest |
 | `sky.webp` | [Evening Road 01 Pure Sky](https://polyhaven.com/a/evening_road_01_puresky) |
 | `dusk.webp` | [Industrial Sunset 02 Pure Sky](https://polyhaven.com/a/industrial_sunset_02_puresky) |
-| `cumulus.webp` | [Rural Asphalt Road](https://polyhaven.com/a/rural_asphalt_road) |
+| `cumulus.webp` | [Kloofendal 38d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_38d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest |
 | `overcast.webp` | [Overcast Soil (Pure Sky)](https://polyhaven.com/a/overcast_soil_puresky) by Sergej Majboroda and Jarod Guest |
 | `amber.webp` | [Belfast Sunset (Pure Sky)](https://polyhaven.com/a/belfast_sunset_puresky) by Dimitrios Savva, Greg Zaal and Jarod Guest |
 | `twilight.webp` | [Cedar Bridge Sunset 2](https://polyhaven.com/a/cedar_bridge_sunset_2) by Dario Barresi |

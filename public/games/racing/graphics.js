@@ -243,10 +243,10 @@ export function disposeGroup(group, { sharedTextures = [], extraMaterials = [], 
 // Each image contains the upper 9/16 of a panorama. The coordinates locate its sun in turns and radians.
 const sourceSun = {
   alpine: { u: .5995, elevation: .719 },
-  meadow: { u: .6028, elevation: .716, horizon: .20 },
+  meadow: { u: .595215, elevation: .836020, intensity: 2 },
   sky:    { u: .6090, elevation: .283 },
   dusk:   { u: .6000, elevation: .041, intensity: 4 },
-  cumulus:{ u: .6000, elevation: .793, intensity: 4, horizon: .31 },
+  cumulus:{ u: .599609, elevation: .661146, intensity: 4 },
   overcast: { u: .466919, elevation: .605155, intensity: 4 },
   amber:    { u: .604614, elevation: .036049, intensity: 4 },
   twilight: { u: .6, elevation: .178093, intensity: .5 },
@@ -402,7 +402,7 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
   const horizon = new THREE.Color(preset.fog);
   const sunlight = new THREE.Color(preset.light);
   scene.fog = new THREE.FogExp2(preset.fog, preset.density);
-  // Each HDR panorama has its sun at 0.6 turns. The texture stores one eighth of the linear radiance.
+  // Each reflection map has its sun at 0.6 turns. The texture stores one eighth of the linear radiance.
   scene.environmentRotation.y = .2 * Math.PI - preset.azimuth;
   scene.environmentIntensity = 8 * (preset.reflection ?? (preset.probe === 'pit-sunset' ? .87 : 1.12));
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 40, 20), new THREE.ShaderMaterial({
@@ -419,7 +419,7 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
       sunDir: { value: direction },
       offset: { value: offset },
       elevationScale: { value: elevationScale },
-      horizonLift: { value: sunset ? source.elevation - Math.atan(preset.height) : source.horizon ?? 0 },
+      horizonLift: { value: sunset ? source.elevation - Math.atan(preset.height) : 0 },
       radiance: { value: source.intensity ?? 1 },
       warmth: { value: sunlight },
       glow: { value: preset.glow ?? preset.power / 4 },
@@ -448,8 +448,8 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
         vec3 d = normalize(ray);
         float u = .5 + offset + atan(d.z, d.x) / 6.2831853;
         float angle = atan(d.y * elevationScale, length(d.xz));
-        // Keep trees in the source panorama below the track horizon. Preserve the solar elevation.
-        angle += horizonLift * (1. - smoothstep(horizonLift < 0. ? .2 : 0., .70, angle));
+        // Only the sunset panoramas need a shift near the horizon.
+        angle += horizonLift * (1. - smoothstep(.2, .70, angle));
         float v = (.0625 + max(lowest, angle) / 3.14159265) * 16. / 9.;
         // Wrap the horizontal derivatives across the panorama seam.
         vec2 uv = vec2(u, v), dx = dFdx(uv), dy = dFdy(uv);

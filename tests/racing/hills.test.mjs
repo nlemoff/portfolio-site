@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from '../../public/games/vendor/three.module.min.js';
+import { lightCircuit } from '../../public/games/racing/graphics.js';
 import { buildHills } from '../../public/games/racing/hills.js';
 import { createModel } from '../../art/racing_tables.mjs';
+
+test('The daylight clouds keep their shape and the photographed sun follows the shadows', () => {
+  // Sun positions in the original 8192 x 4096 panoramas.
+  for (const [track, x, y] of [['donington', 4912, 1186], ['michigan', 4876, 958]]) {
+    const scene = new THREE.Scene();
+    const { sun } = lightCircuit(scene, track, {}, 'circuit');
+    const sky = scene.children.find(child => child.material?.uniforms?.sunDir).material.uniforms;
+    const { x: east, y: height, z: south } = sun.position;
+    const azimuth = Math.atan2(south, east);
+    const altitude = Math.atan2(height * sky.elevationScale.value, Math.hypot(east, south));
+    assert.equal(sky.horizonLift.value, 0, track);
+    assert.ok(Math.abs(1 - sky.elevationScale.value) < .04, track);
+    assert.ok(Math.abs(8192 * (.5 + sky.offset.value + azimuth / (2 * Math.PI)) - x) < 1, track);
+    assert.ok(Math.abs(4096 * (.5 - altitude / Math.PI) - y) < 1, track);
+  }
+});
 
 test('The terrain rings close outside the road and sample the selected map', () => {
   const model = createModel();
