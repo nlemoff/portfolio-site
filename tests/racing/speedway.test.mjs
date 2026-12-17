@@ -51,6 +51,23 @@ test('Four columns support each press box staircase from the ground to the roof'
   assert.equal(right, 4);
 });
 
+test('The stairs have horizontal treads between each pair of landings', () => {
+  const { scene } = speedway();
+  const frame = scene.getObjectByName('Raking beams and stairs');
+  const matrix = new THREE.Matrix4(), size = new THREE.Vector3();
+  const levels = new Set();
+  for (let i = 0; i < frame.count; i++) {
+    frame.getMatrixAt(i, matrix);
+    size.setFromMatrixScale(matrix);
+    const height = matrix.elements[13];
+    if (height < 32.6 || size.z < 1.6 || size.z > 1.8 || size.x > .5 || size.y > .2) continue;
+    assert.equal(matrix.elements[1], 0);
+    levels.add(height);
+  }
+  const steps = [32.6, ...[...levels].sort((a, b) => a - b), 40];
+  for (let i = 1; i < steps.length; i++) assert.ok(steps[i] - steps[i - 1] <= .2);
+});
+
 test('The outer ends of each bleacher row meet the next bay on the bend', () => {
   const { scene } = speedway();
   const left = new THREE.Matrix4(), right = new THREE.Matrix4();

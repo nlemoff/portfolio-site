@@ -164,34 +164,40 @@ export function buildSpeedway({ scene, land }, clearings) {
       box(steel, -6, roof + 3.2, depth + 3, .22, 6.4, .22);
       for (const y of [4.8, 5.5]) box(silver, -6, roof + y, depth + 3, 2.25, .11, .11);
     }
-    if (Math.abs(section) === 4) {
-      // Exposed stairs run from the rear concourse to the roof at both ends of the press box.
-      const x = Math.sign(section) * (width / 2 + 3.1);
-      for (const z of [48, 52]) {
-        for (const offset of [-3, 3]) {
-          const foot = new THREE.Vector3(x + offset, 0, -z).applyMatrix4(base);
-          const ground = land.groundHeight(foot.x, -foot.z) - .3;
-          const top = roof + 1.2;
-          box(steel, x + offset, (top + ground) / 2, z, .31, top - ground, .31);
-        }
-        for (let floor = 0; floor < 4; floor++) {
-          const angle = floor % 2 ? -Math.PI / 4 : Math.PI / 4;
-          box(steel, x, 7.4 + floor * 6, z, Math.hypot(6, 6), .21, .21, 0, angle);
-        }
+    if (Math.abs(section) === 4) pressStairs(Math.sign(section), width, floors, roof);
+  }
+  function pressStairs(outward, width, floors, roof) {
+    const x = outward * (width / 2 + 3.1);
+    for (const z of [48, 52]) {
+      for (const offset of [-3, 3]) {
+        const foot = new THREE.Vector3(x + offset, 0, -z).applyMatrix4(base);
+        const ground = land.groundHeight(foot.x, -foot.z) - .3;
+        const top = roof + 1.2;
+        box(steel, x + offset, (top + ground) / 2, z, .31, top - ground, .31);
       }
-      box(steel, x, 31.7, 46.5, 3, .28, 3.47, Math.atan2(1.74, 3));
-      for (let i = 0; i <= floors; i++) {
-        const y = 32.6 + i * 3.7;
-        box(steel, x, y, 50, 6.44, .26, 4.36);
-        if (i === floors) break;
-        for (const side of [-1, 1]) {
-          const slope = Math.atan2(1.85, 4.7) * side;
-          const middle = y + 1.85 + .925 * side;
-          box(steel, x, middle, 50 + side, 5.06, .27, 1.65, 0, slope);
-          box(silver, x, middle + 1.07, 50 + 1.8 * side, 5.06, .11, .11, 0, slope);
-        }
-        box(steel, x - 2.68, y + 1.85, 50, 1.05, .26, 4.02);
+      for (let floor = 0; floor < 4; floor++) {
+        const angle = floor % 2 ? -Math.PI / 4 : Math.PI / 4;
+        box(steel, x, 7.4 + floor * 6, z, Math.hypot(6, 6), .21, .21, 0, angle);
       }
+    }
+    // Each flight ends at a landing. Leave the space above the treads open.
+    const inside = x - outward * 2.68;
+    box(steel, inside, 31.7, 46.5, 1.14, .28, 3.47, Math.atan2(1.74, 3));
+    const run = 4.7, rise = 1.85, steps = 11;
+    for (let i = 0; i <= floors * 2; i++) {
+      const y = 32.6 + i * rise, side = i % 2 ? 1 : -1;
+      const direction = -side * outward;
+      box(steel, x - direction * 2.68, y, 50, 1.1, .26, 4.32);
+      if (side === 1) box(silver, x + outward * 3, y + 1.2, 50, .1, .1, 4);
+      if (i === floors * 2) break;
+      const rail = 50 + side * 1.82;
+      for (let j = 0; j < steps; j++) {
+        const t = (j + .5) / steps;
+        const stepX = x + direction * (t - .5) * run;
+        box(steel, stepX, y + t * rise + .05, 50 + side, run / steps, rise / steps, 1.68);
+        if (j % 5 === 0) box(silver, stepX, y + t * rise + .65, rail, .09, 1.1, .09);
+      }
+      box(silver, x, y + rise / 2 + 1.2, rail, Math.hypot(run, rise), .1, .1, 0, direction * Math.atan2(rise, run));
     }
   }
   function floodBank(height, depth) {
