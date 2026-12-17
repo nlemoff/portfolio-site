@@ -1,3 +1,8 @@
+// Rolling resistance on grass is six times the value on pavement.
+export function rollingForce(coefficient, load, grass) {
+  return coefficient * load * (1 + 5 * grass);
+}
+
 // A brake can stop its wheel. It cannot push the wheel into reverse.
 function afterBrake(momentum, limit) {
   return momentum > limit ? momentum - limit : momentum < -limit ? momentum + limit : 0;
@@ -114,7 +119,7 @@ export function createDriveline({ car, vehicle, wheelX, wheelY, wheelInertia, mo
       tire.initialSpeed = w[i];
       tire.reference = w[i] + dv / rw;
       const brake = brakeTorque * (i < 2 ? bias : 1 - bias) / 2 * car.abs[i];
-      const rolling = resistance * car.Fz[i] * rw * (car.off[i] ? 6 : 1);
+      const rolling = rollingForce(resistance, car.Fz[i], car.off[i]) * rw;
       tire.brake = dt * (brake + rolling);
     }
     const initialSpeed = (w[2] + w[3]) / 2;

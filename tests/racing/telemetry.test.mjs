@@ -76,6 +76,19 @@ test('A motion sample retains separate tire loads, lockup, surface, and reverse 
   assert.equal(ghost.d.length, 6);
 });
 
+test('A small tread overlap does not change the recorded surface for the entire tire', () => {
+  const a = state(0);
+  a.off = [.1, .9, 0, .5];
+  a.kerb = [0, .1, .6, .5];
+  const recording = lapRecorder();
+  recording.sample(a, a, 0, .004);
+  const ghost = recording.finish(a, a, .05, .004, .05);
+  const restored = state(0);
+  readMotion(ghost)(restored, 0, .5);
+  assert.deepEqual(restored.off, [0, 1, 0, 1]);
+  assert.deepEqual(restored.kerb, [0, 0, 1, 0]);
+});
+
 test('A missing or damaged motion track leaves the position trace available', () => {
   const d = [1, 0, 0, 2, 0, 0];
   for (const motion of [undefined, null, '', 'broken', '!'.repeat(76), 'A'.repeat(76)]) {

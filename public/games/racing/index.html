@@ -470,7 +470,7 @@ import { planReplay } from './director.js';
 import { copySample, lapRecorder, recordDistance, valueAtDistance } from './telemetry.js';
 import { openReview } from './review.js';
 import { roadProfile, tireLoads, tireSurface } from './road.js';
-import { createDriveline, DELTA_MAX, frontWheelAngle } from './driveline.js';
+import { createDriveline, DELTA_MAX, frontWheelAngle, rollingForce } from './driveline.js';
 
 /* ---------------------------------------------------------------- utilities */
 const $ = id => document.getElementById(id);
@@ -617,9 +617,10 @@ function isSimulation() {
   return prefs.handling === 'simulation' || prefs.handling === 'damp';
 }
 // Estimates for slicks on a thin film of water. The model excludes standing water.
-function surfaceGrip(grass, curb) {
-  if (prefs.handling === 'damp') return grass ? .4 * .63 : curb ? .94 * .70 : .78;
-  return grass ? .4 : curb ? .94 : 1;
+function surfaceGrip(grass = 0, curb = 0) {
+  const asphalt = 1 - grass - curb;
+  if (prefs.handling === 'damp') return grass * .4 * .63 + curb * .94 * .70 + asphalt * .78;
+  return grass * .4 + curb * .94 + asphalt;
 }
 const DRIVER_KG = 68;
 const AIR = 0.5 * 1.162;   // rho/2 (kg/m^3): the density the DSS aero figures were computed at, so CL*A and CD*A round-trip exactly
@@ -632,15 +633,15 @@ const CARS = {
   sn3: { name: 'SN3', year: '2023–24', num: '271', m: 218.9 + DRIVER_KG, front: 0.513, L: 1.55, tw: 1.20, h: 0.279, rw: 0.267, rim: 0.165,
     ClA: 641.83 / Q80, CdA: 441.01 / Q80, aeroF: 0.445, G: 3.54, Tmax: 230, Pmax: 35280,
     kF: 209.9, kR: 172.4, rcF: 0.100, rcR: 0.060, kwF: 12.56, kwR: 10.32, bias: brakeSplit(0.625, 34, 1.0, 32) /* 5/8 in and 1 in masters, P34 / P32 calipers */, rack: 4.0,
-    look: LOOKS.sn3 },
+    treadWidth: 7 * .0254, look: LOOKS.sn3 },
   sn4: { name: 'SN4', year: '2024–25', num: '257', m: 236.988 + DRIVER_KG, front: 0.535, L: 1.592, tw: 1.227, h: 0.273, rw: 0.2032, rim: 0.127,
     ClA: 1153 / Q80, CdA: 429 / Q80, aeroF: 0.45 /* not given on the DSS; estimate */, G: 2.91, Tmax: 220, Pmax: 35280,
     kF: 400, kR: 350, rcF: 0.115, rcR: 0.165, kwF: 23.63, kwR: 16.26, bias: brakeSplit(0.625, 30, 0.8125, 24) /* 5/8 and 13/16 in masters, P30 / P24 */, rack: 4.0,
-    look: LOOKS.sn4 },
+    treadWidth: 7.3 * .0254, look: LOOKS.sn4 },
   sn5: { name: 'SN5', year: '2025–26', num: '100', m: 248.6 + DRIVER_KG, front: 0.521, L: 1.55, tw: 1.208, h: 0.2585, rw: 0.2032, rim: 0.127,
     ClA: 949.5 / Q80, CdA: 341.58 / Q80, aeroF: 0.3825, G: 2.91, Tmax: 220, Pmax: 52920,
     kF: 310.8, kR: 269.8, rcF: 0.040, rcR: 0.040, kwF: 32.13, kwR: 19.49, bias: brakeSplit(0.625, 30, 0.8125, 24) /* same; matches the DSS 1 g pressures (73.5 / 44.4 bar) */, rack: 4.0,
-    look: LOOKS.sn5 }
+    treadWidth: 7.3 * .0254, look: LOOKS.sn5 }
 };
 const CAR_IDS = Object.keys(CARS);
 // shared: EMRAX 228 (6500 rpm design max on all three DSS), chain + Drexler LSD
@@ -943,7 +944,7 @@ const car = { alr: [0, 0, 0, 0], dvx: 0, w: [0, 0, 0, 0], Fl: [0, 0, 0, 0], Ft: 
 car.apron = [0, 0, 0, 0];
 car.tireAx = car.tireAy = 0;
 function placeCar(k, back) {
-  car.apron.fill(0);
+  car.off.fill(0); car.kerb.fill(0); car.apron.fill(0);
   const i = ((k % T.N) + T.N) % T.N;
   Object.assign(car, { x: T.X[i] - T.TX[i] * (back || 0), y: T.Y[i] - T.TY[i] * (back || 0), psi: Math.atan2(T.TY[i], T.TX[i]), vx: 0, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, rev: false, revT: 0, idx: i }); syncWheels();
   const p = project(car.x, car.y, -1, 0); car.idx = p.idx; car.s = p.s; car.d = p.d; car.pit = p.pit;
@@ -998,7 +999,7 @@ function vdReset() { VD.s = 0; VD.thr = 0; VD.brk = 0; VD.iy = 0; }
 // The rear tires can carry different loads and run on different surfaces.
 function tireGrip(i, includeApron) {
   const load = car.Fz[i];
-  const surface = surfaceGrip(car.off[i], car.kerb[i] || (includeApron && car.apron[i]));
+  const surface = surfaceGrip(car.off[i], car.kerb[i] + (includeApron ? car.apron[i] : 0));
   return tyreMu(load) * load * surface;
 }
 // Retain a small reserve for changes in load as the driver presses a pedal.
@@ -1133,7 +1134,7 @@ function simulationBrakePressure(i, target, previousPedal, dt) {
   const responseTime = Math.max(dt, 1 / 120);
   const inertia = i < 2 ? J_WHEEL : J_WHEEL + J_MOTOR * VP.G * VP.G / 2;
   const correction = inertia * speed * (slip - target) / (responseTime * VP.rw);
-  const rolling = TY.crr * car.Fz[i] * (car.off[i] ? 6 : 1);
+  const rolling = rollingForce(TY.crr, car.Fz[i], car.off[i]);
   const request = (correction - VP.rw * (direction * car.Fl[i] + rolling)) / fullTorque;
   // Limit the rate of change of actual pressure. A pedal that still moves
   // down must not raise the pressure while the valve releases it.
@@ -1176,7 +1177,7 @@ function stopOnTires(dt, steer, torque, road) {
     const sd = front ? frontWheelAngle(VP, steer, i) : (i === 2 ? -REAR_TOE : REAR_TOE);
     const cs = Math.cos(sd), sn = Math.sin(sd), fl = x * cs + y * sn;
     const brake = torque * (front ? VP.bias : 1 - VP.bias) * c.abs[i] / (2 * VP.rw);
-    const rolling = TY.crr * c.Fz[i] * (c.off[i] ? 6 : 1);
+    const rolling = rollingForce(TY.crr, c.Fz[i], c.off[i]);
     const force = Math.hypot(x, y), grip = tireGrip(i, Boolean(road));
     if (Math.abs(fl) > brake + rolling || force > grip) return false;
     // The slip solver replaces all four forces if any wheel fails this check.
@@ -1187,6 +1188,28 @@ function stopOnTires(dt, steer, torque, road) {
   c.alr.fill(0); c.alp.fill(0); c.kap.fill(0); c.slip.fill(0);
   absReferenceSpeed.fill(TY.vLow);
   return true;
+}
+// The tire can straddle the edge before its center leaves the pavement.
+// Assume uniform pressure across the tread. Resolve a seam on each half
+// to less than one millimeter, only if the two surfaces differ.
+function sampleTread(i, x, y, center) {
+  const steer = i < 2 ? frontWheelAngle(VP, car.delta, i) : (i === 2 ? -REAR_TOE : REAR_TOE);
+  const angle = car.psi + steer;
+  const dx = -Math.sin(angle) * VP.treadWidth / 2, dy = Math.cos(angle) * VP.treadWidth / 2;
+  for (let side = -1; side <= 1; side += 2) {
+    const edge = T.surfaceAt(x + side * dx, y + side * dy);
+    if (!edge || edge === center) continue;
+    let low = 0, high = 1;
+    for (let step = 0; step < 7; step++) {
+      const mid = (low + high) / 2;
+      if (T.surfaceAt(x + side * mid * dx, y + side * mid * dy) === edge) high = mid;
+      else low = mid;
+    }
+    const share = (1 - (low + high) / 2) / 2;
+    car.off[i] += share * (Number(edge === 'grass') - Number(center === 'grass'));
+    car.kerb[i] += share * (Number(edge === 'curb') - Number(center === 'curb'));
+    car.apron[i] += share * (Number(edge === 'apron') - Number(center === 'apron'));
+  }
 }
 function advanceCar(dt, inp, free) {
   const c = car, v = Math.hypot(c.vx, c.vy);
@@ -1397,6 +1420,11 @@ function advanceCar(dt, inp, free) {
     c.off[i] = Number(surface ? surface === 'grass' : outside);
     c.kerb[i] = Number(surface ? surface === 'curb' : hasK && ad > HALF_W - .15 && !outside);
     c.apron[i] = Number(surface === 'apron');
+    // The center of the road has no surface transitions. Include a meter
+    // at each edge for the tire width and the curvature of the road.
+    if (simulation && surface && (surface !== 'road' || ad > HALF_W - 1 || p.pit)) {
+      sampleTread(i, wx, wy, surface);
+    }
   }
   c.allOff = allOff;
 }
@@ -3530,8 +3558,7 @@ function tick(now) {
       car.impact = 0;
     }
     const kerbN = car.kerb.reduce((a, b) => a + b, 0), offN = car.off.reduce((a, b) => a + b, 0);
-    if (kerbN && v > 5) G.shake = Math.max(G.shake, 0.06 + v * 0.002);
-    if (offN && v > 5) G.shake = Math.max(G.shake, 0.08);
+    if (v > 5) G.shake = Math.max(G.shake, (0.06 + v * 0.002) * Math.min(1, kerbN), 0.08 * Math.min(1, offN));
     if (G.lap >= 1 && G.mode === 'racing') {
       const lt = G.t - G.lapStart; dg('curTime', fmt(lt));
       // live gap to the best lap at this point of the track, refreshed ten times a second so it can be read

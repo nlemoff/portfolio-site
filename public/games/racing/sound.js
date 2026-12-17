@@ -177,9 +177,9 @@ export function vehicleSound(context, master, load) {
   depth.gain.value = 0;
   pulse.start();
 
-  const previousCurbs = [true, true, true, true];
+  const previousCurbs = [1, 1, 1, 1];
   function fade() {
-    previousCurbs.fill(true);
+    previousCurbs.fill(1);
     bus.gain.setTargetAtTime(0, context.currentTime, .018);
     outdoor?.fade();
   }
@@ -257,19 +257,16 @@ export function vehicleSound(context, master, load) {
     for (let i = 0; i < 4; i++) {
       const direction = i % 2 ? 1 : -1;
       const weight = Math.sqrt(unit((car.Fz?.[i] ?? 800) / 1000));
-      if (car.off[i]) offLoad += weight;
-      else {
-        paved += .25;
-        const slide = weight * unit((car.slip[i] - .68) * 1.5);
-        slip = Math.max(slip, slide);
-        tireBias += direction * slide;
-      }
-      if (car.kerb[i]) {
-        curbLoad += weight;
-        if (!previousCurbs[i]) entry += weight;
-      }
-      previousCurbs[i] = car.kerb[i];
-      if (car.off[i] || car.kerb[i]) edgeBias += direction * weight;
+      const grass = car.off[i], curb = car.kerb[i];
+      offLoad += grass * weight;
+      paved += .25 * (1 - grass);
+      const slide = (1 - grass) * weight * unit((car.slip[i] - .68) * 1.5);
+      slip = Math.max(slip, slide);
+      tireBias += direction * slide;
+      curbLoad += curb * weight;
+      entry += weight * Math.max(0, curb - previousCurbs[i]);
+      previousCurbs[i] = curb;
+      edgeBias += direction * weight * (grass + curb);
     }
     // Older replays have no slip samples. Lateral acceleration still identifies the loaded side.
     const corner = paved * unit((Math.abs(car.ay) - 7) / 12);

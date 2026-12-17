@@ -1,5 +1,11 @@
 # Time Trial assets
 
+## Tires
+
+The [Hoosier 2026 tire catalog](https://www.hoosiertire.com/hubfs/2026%20Spec%20Tire%20Catalog.pdf?hsLang=en#page=17) lists tread widths for Formula SAE slicks.
+The model uses 7 inches for SN3 (size 20.5 × 7-13) and 7.3 inches for SN4 and SN5 (size 16 × 7.5-10).
+The model estimates how much of each tread touches each surface. It assumes uniform pressure across the tread.
+
 ## Mapped layouts
 
 The [route database](./courses.js) contains the scaled track, pit lane, and terrain samples for the three mapped layouts.

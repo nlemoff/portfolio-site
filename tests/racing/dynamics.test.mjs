@@ -82,6 +82,43 @@ test('ABS controls wheel slip while the driver increases pedal pressure', () => 
   }
 });
 
+test('A tire that crosses the pavement edge loses grip across the tread', () => {
+  for (const [id, width] of [['sn3', .1778], ['sn4', .18542], ['sn5', .18542]]) {
+    const model = rollingStart(id, 0);
+    model.prefs.layout = 'mapped';
+    model.loadLayout('spa');
+    const { track, car, VP, physStep, placeCar } = model;
+    const nx = track.NX[0], ny = track.NY[0];
+    const across = (x, y) => (x - track.X[0]) * nx + (y - track.Y[0]) * ny;
+    track.surfaceAt = (x, y) => across(x, y) > 4.35 ? 'grass' : 'road';
+    for (const mm of [-120, -40, 0, 40, 120]) {
+      placeCar(0);
+      const d = 4.35 - VP.tw / 2 + mm / 1000;
+      car.x += d * nx;
+      car.y += d * ny;
+      physStep(dt, { delta: 0, thr: 0, brake: 1 }, false);
+      const grass = Math.min(1, Math.max(0, .5 + mm / (1000 * width)));
+      assert.ok(Math.abs(car.off[2] - grass) < .005, id + ' at ' + mm + ' mm');
+      assert.equal(car.off[3], 0);
+    }
+  }
+});
+
+test('A tire that has half its tread on grass retains part of the pavement grip', () => {
+  for (const handling of ['simulation', 'damp']) {
+    const [road, edge, grass] = [0, .5, 1].map(share => {
+      const { car, physStep } = rollingStart('sn5', 18, handling);
+      car.off.fill(share);
+      car.alr.fill(.12);
+      physStep(dt, { delta: 0, thr: 0, brake: 0 }, true);
+      return { force: Math.abs(car.Ft[0]), speed: car.w[0] };
+    });
+    assert.ok(road.force > grass.force, handling);
+    assert.ok(Math.abs(edge.force - (road.force + grass.force) / 2) < 1e-6, handling);
+    assert.ok(road.speed > edge.speed && edge.speed > grass.speed, handling);
+  }
+});
+
 test('The driver aid can stop each car without brake lock on level pavement with ABS off', () => {
   for (const handling of ['simulation', 'damp']) {
     for (const id of ['sn3', 'sn4', 'sn5']) {

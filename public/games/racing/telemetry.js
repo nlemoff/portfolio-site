@@ -66,7 +66,9 @@ function encodeMotion(data, offset, a, b, t) {
     data.setInt16(wheel, quantize(mix(a.w[i], b.w[i], t) * 32, -32768, 32767));
     data.setUint8(wheel + 2, quantize(mix(a.Fz[i], b.Fz[i], t) / 16, 0, 255));
     const slip = quantize(mix(a.slip[i], b.slip[i], t) * 16, 0, 63);
-    data.setUint8(wheel + 3, slip | (state.off[i] ? 64 : 0) | (state.kerb[i] ? 128 : 0));
+    // The saved format has one bit per surface. Record the surface under most of the tread.
+    const surface = state.off[i] >= .5 ? 64 : state.kerb[i] >= .5 ? 128 : 0;
+    data.setUint8(wheel + 3, slip | surface);
   }
 }
 

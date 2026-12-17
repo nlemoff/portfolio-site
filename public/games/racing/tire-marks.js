@@ -150,7 +150,7 @@ export function createTireMarks(group) {
   function update(scene, car, wheels, speed) {
     const first = next;
     for (let i = 0; i < wheels.length; i++) {
-      if (speed > 3 && !car.off[i]) contact(scene, i, wheels[i], car.slip[i]);
+      if (speed > 3 && car.off[i] < .5) contact(scene, i, wheels[i], car.slip[i]);
       else trails[i].active = false;
     }
     if (next === first) return;

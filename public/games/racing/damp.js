@@ -214,7 +214,7 @@ export function dampRoad({ scene, track, surfaces }, effects) {
     for (let i = 0; i < wheels.length; i++) {
       const { load, projection } = wheels[i];
       const pressure = Math.sqrt(Math.min(1, Math.max(0, load) / 850));
-      let point = speed && pressure && !car.off[i] ? projection : null;
+      let point = speed && pressure && car.off[i] < .5 ? projection : null;
       if (point?.pit) point = { s: track.L + 2 + point.pit.s, d: track.pit.side * point.pit.d };
       if (paths.contact(i, point, time + 3.4 * speed * pressure)) changed = true;
     }
