@@ -115,6 +115,29 @@ const wheelSurfaces = new WeakMap();
 const cellSize = 4;
 const cellKey = (x, z) => x * 4096 + z;
 
+function addWheelSurface(cells, layer) {
+  const { p, index } = layer;
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
+    const left = Math.floor(Math.min(p[a], p[b], p[c]) / cellSize);
+    const right = Math.floor(Math.max(p[a], p[b], p[c]) / cellSize);
+    const near = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
+    const far = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
+    for (let x = left; x <= right; x++) for (let z = near; z <= far; z++) {
+      const key = cellKey(x, z);
+      const ranges = cells.get(key);
+      // Store each layer and its index range [start, end) in face order.
+      if (!ranges) {
+        cells.set(key, [layer, i, i + 3]);
+        continue;
+      }
+      const last = ranges.length - 3;
+      if (ranges[last] === layer && ranges[last + 2] === i) ranges[last + 2] += 3;
+      else ranges.push(layer, i, i + 3);
+    }
+  }
+}
+
 function indexWheelSurfaces(scene) {
   const cells = new Map();
   const materials = { Asphalt: 'road', Shoulder: 'road', Curb: 'curb', Apron: 'apron', Verge: 'grass' };
@@ -122,19 +145,7 @@ function indexWheelSurfaces(scene) {
     const geometry = scene.getObjectByName(name)?.geometry;
     if (!geometry) continue;
     const p = geometry.attributes.position.array, index = geometry.index.array;
-    for (let i = 0; i < index.length; i += 3) {
-      const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
-      const left = Math.floor(Math.min(p[a], p[b], p[c]) / cellSize);
-      const right = Math.floor(Math.max(p[a], p[b], p[c]) / cellSize);
-      const near = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
-      const far = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]) / cellSize);
-      const face = { p, a, b, c, surface };
-      for (let x = left; x <= right; x++) for (let z = near; z <= far; z++) {
-        const key = cellKey(x, z);
-        if (!cells.has(key)) cells.set(key, []);
-        cells.get(key).push(face);
-      }
-    }
+    addWheelSurface(cells, { p, index, surface });
   }
   return { cells, height: -Infinity, surface: null };
 }
@@ -148,23 +159,27 @@ function wheelContact(scene, x, z) {
   }
   contact.height = -Infinity;
   contact.surface = null;
-  const faces = contact.cells.get(cellKey(Math.floor(x / cellSize), Math.floor(z / cellSize)));
-  if (!faces) return contact;
-  for (let i = 0; i < faces.length; i++) {
-    const { p, a, b, c } = faces[i];
-    const dx = x - p[a], dz = z - p[a + 2];
-    const bx = p[b] - p[a], bz = p[b + 2] - p[a + 2];
-    const cx = p[c] - p[a], cz = p[c + 2] - p[a + 2];
-    // Reject back faces and points outside the triangle. The curb can cover the asphalt.
-    const area = bz * cx - bx * cz;
-    if (area <= 0) continue;
-    const u = dz * cx - dx * cz, v = dx * bz - dz * bx;
-    if (u < 0 || v < 0 || u + v > area) continue;
-    const base = p[a + 1];
-    const height = base + ((p[b + 1] - base) * u + (p[c + 1] - base) * v) / area;
-    if (height > contact.height) {
-      contact.height = height;
-      contact.surface = faces[i].surface;
+  const ranges = contact.cells.get(cellKey(Math.floor(x / cellSize), Math.floor(z / cellSize)));
+  if (!ranges) return contact;
+  for (let i = 0; i < ranges.length; i += 3) {
+    const { p, index, surface } = ranges[i];
+    for (let j = ranges[i + 1]; j < ranges[i + 2]; j += 3) {
+      const a = index[j] * 3, b = index[j + 1] * 3, c = index[j + 2] * 3;
+      const dx = x - p[a], dz = z - p[a + 2];
+      const cx = p[c] - p[a], cz = p[c + 2] - p[a + 2];
+      const u = dz * cx - dx * cz;
+      if (u < 0) continue;
+      const bx = p[b] - p[a], bz = p[b + 2] - p[a + 2];
+      const v = dx * bz - dz * bx;
+      if (v < 0) continue;
+      const area = bz * cx - bx * cz;
+      if (area <= 0 || u + v > area) continue;
+      const base = p[a + 1];
+      const height = base + ((p[b + 1] - base) * u + (p[c + 1] - base) * v) / area;
+      if (height > contact.height) {
+        contact.height = height;
+        contact.surface = surface;
+      }
     }
   }
   return contact;

@@ -106,6 +106,20 @@ test('A wheel follows the visible triangle when the centerline projection stops 
   near(surfaceHeight(circuit, projection, -2.5, 4), 1.02);
 });
 
+test('The first surface wins a tie at a cell boundary', () => {
+  const index = { array: new Uint16Array([0,1,2, 1,3,2]) };
+  function strip(start, end) {
+    const position = { array: new Float32Array([-8,start,0, -8,end,4, -4,start,0, -4,end,4]) };
+    return { geometry: { attributes: { position }, index } };
+  }
+  const meshes = { Asphalt: strip(1, 1), Curb: strip(2, 1), Apron: strip(2, 1) };
+  const scene = { getObjectByName: name => meshes[name] };
+  assert.equal(tireSurface(scene, -4, -4), 'road');
+  assert.equal(tireSurface(scene, -4, -2), 'curb');
+  assert.equal(pavedHeight(scene, -4, -2), 1.5);
+  assert.equal(tireSurface(scene, -3.999, -2), null);
+});
+
 test('The tire uses the visible surface where the apron covers the grass', () => {
   function triangle(x, height, width = 1) {
     const position = { array: new Float32Array([x,height,0, x,height,1, x+width,height,0]) };
