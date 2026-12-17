@@ -6,7 +6,7 @@ const facilities = {
     garage: [-10, 18.2, 54, 18], stand: [-34, 67],
   },
   monza: {
-    side: -1, divider: [-34, 100], lane: [-34, 100],
+    side: -1, divider: [-34, 100], lane: [-34, 100], paintedEntry: true,
     garage: [0, 18.3, 72, 18.6], stand: [-12, 101],
   },
   donington: {
@@ -181,6 +181,7 @@ export function createPitLane(track, id, data) {
   }
   return {
     ...gates, rows, side: site.side, entryTaper: site.entryTaper ?? 0, garage: site.garage, stand: site.stand,
+    paintedEntry: site.paintedEntry,
     entry: survey.entry, finish: survey.finish, exit: survey.exit,
     heightAtForward: x => between(heights, x),
     project, building,

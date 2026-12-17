@@ -143,6 +143,54 @@ function startSignals(lit) {
   return material;
 }
 
+function pitExitSignal({ scene, track }, { black }) {
+  const { exit, rows, side } = track.pit;
+  const row = rows.findLast(r => r.s <= exit - 1);
+  const offset = -side * (row.inside + .29);
+  const group = new THREE.Group();
+  group.name = 'Pit exit signal';
+  group.position.set(row.x + offset * row.nx, row.h, -row.y - offset * row.ny);
+  group.rotation.y = Math.atan2(-row.ny, -row.nx) - side * .14;
+  const { box, panel } = construction(group);
+  box(black, .10, 2.55, .10, 0, 1.2, -.12);
+  box(black, .38, .065, .3, 0, .94, -.12);
+  box(black, .48, .90, .19, 0, 2.07, .026);
+  const hood = new THREE.CylinderGeometry(.173, .184, .16, 36, 1, true, .38 * Math.PI, 1.24 * Math.PI);
+  for (const y of [1.86, 2.28]) {
+    const shade = new THREE.Mesh(hood, black);
+    shade.position.set(0, y, .20);
+    shade.rotation.x = Math.PI / 2;
+    group.add(shade);
+  }
+  // The exit stays open during the time trial. Resolve the diode pattern at close range.
+  const map = canvasTex(192, 384, c => {
+    c.fillStyle = '#11161a';
+    c.fillRect(0, 0, 192, 384);
+    for (const y of [96, 288]) {
+      c.fillStyle = '#384047';
+      c.beginPath();
+      c.arc(96, y, 80, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = y === 96 ? '#311313' : '#039e69';
+      c.beginPath();
+      c.arc(96, y, 73, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = y === 96 ? '#541e1c' : '#bdffe2';
+      for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) {
+        if (i * i + j * j > 70) continue;
+        c.beginPath();
+        c.arc(96 + i * 8, y + j * 8, 3.1, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  });
+  const lenses = new THREE.MeshBasicMaterial({ map, toneMapped: false });
+  lenses.color.setScalar(2.8);
+  panel(lenses, .42, .84, 0, 2.07, .125);
+  batchParts(group);
+  scene.add(group);
+}
+
 function finishBridge({ scene, track, trackId, wallAt, land, name }, state, materials) {
   const { steel, black, stripe, aluminum, style } = materials;
   const bridge = new THREE.Group();
@@ -1030,6 +1078,7 @@ export function* buildVenue(circuit) {
     grandstand(circuit, state, materials);
     yield;
     pitLane(circuit, materials);
+    if (circuit.track.pit) pitExitSignal(circuit, materials);
     yield;
     buildMarshalPosts(circuit, spectators, style);
     if (circuit.trackId === 'monza') seatParabolica(circuit.scene, state.flags, spectators);

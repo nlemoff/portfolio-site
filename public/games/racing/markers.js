@@ -69,22 +69,41 @@ const mappedMarkers = {
 };
 
 const distances = [100, 50, 25];
-const labels = [...distances, 'S2', 'S3', 'turn'];
+const labels = [...distances, 'S2', 'S3', 'turn', 'PIT IN', 'PIT OUT'];
 
-function signAtlas(trackId) {
+function signAtlas(trackId, columns, pitSide) {
   const yellow = '#ffcb2e', white = '#f9f9f3', black = '#10141a';
   const warning = { ridge: yellow, michigan: '#ff931b', spa: yellow, monza: white, donington: white };
-  return canvasTex(960, 384, c => {
-    labels.forEach((label, index) => {
+  return canvasTex(320 * columns, 384, c => {
+    labels.slice(0, columns * 2).forEach((label, index) => {
       c.save();
-      c.translate(index % 3 * 320, Math.floor(index / 3) * 192);
+      c.translate(index % columns * 320, Math.floor(index / columns) * 192);
       const sector = label === 'S2' || label === 'S3';
-      c.fillStyle = sector ? '#0d2443' : label === 'turn' ? warning[trackId] : white;
+      const pit = label === 'PIT IN' || label === 'PIT OUT';
+      c.fillStyle = sector ? '#0d2443' : pit ? '#064d8e' : label === 'turn' ? warning[trackId] : white;
       c.fillRect(0, 0, 320, 192);
-      c.fillStyle = c.strokeStyle = sector ? yellow : black;
+      c.fillStyle = c.strokeStyle = sector ? yellow : pit ? white : black;
       c.lineWidth = 6;
       c.strokeRect(8, 8, 304, 176);
-      if (label === 'turn') {
+      if (pit) {
+        // At Spa the lane first turns right around La Source. Only Monza exits to the left.
+        const left = label === 'PIT IN' ? pitSide > 0 : trackId === 'monza';
+        c.textAlign = 'center';
+        c.font = '900 92px Arial, sans-serif';
+        c.fillText('PIT', left ? 215 : 105, 98, 138);
+        c.font = '900 64px Arial, sans-serif';
+        c.fillText(label.slice(4), left ? 215 : 105, 157, 138);
+        c.save();
+        c.translate(left ? 82 : 238, 96);
+        c.rotate(left ? -Math.PI / 4 : Math.PI / 4);
+        c.fillRect(-14, -12, 28, 76);
+        c.beginPath();
+        c.moveTo(0, -68);
+        c.lineTo(44, -8);
+        c.lineTo(-44, -8);
+        c.fill();
+        c.restore();
+      } else if (label === 'turn') {
         for (const x of [20, 117, 214]) {
           c.beginPath();
           c.moveTo(x, 20);
@@ -111,12 +130,12 @@ function signAtlas(trackId) {
   });
 }
 
-function signFace(label, side) {
+function signFace(label, side, columns) {
   const plane = new THREE.PlaneGeometry();
   const uv = plane.attributes.uv, tile = labels.indexOf(label);
   for (let i = 0; i < uv.count; i++) {
     const u = label === 'turn' && side < 0 ? 1 - uv.getX(i) : uv.getX(i);
-    uv.setXY(i, (tile % 3 + u) / 3, (1 - Math.floor(tile / 3) + uv.getY(i)) / 2);
+    uv.setXY(i, (tile % columns + u) / columns, (1 - Math.floor(tile / columns) + uv.getY(i)) / 2);
   }
   return plane;
 }
@@ -126,7 +145,8 @@ export function buildMarkers({ scene, track, trackId, wallAt, land, surfaces }) 
   const stationScale = track.pit ? track.scale : 1;
   const group = new THREE.Group();
   group.name = 'Circuit markers';
-  const faces = new THREE.MeshLambertMaterial({ map: signAtlas(trackId) });
+  const columns = track.pit ? 4 : 3;
+  const faces = new THREE.MeshLambertMaterial({ map: signAtlas(trackId, columns, track.pit?.side) });
   const steel = new THREE.MeshLambertMaterial({ color: 0xced4db, map: surfaces.rail });
   const cube = new THREE.BoxGeometry();
   const signs = new Map();
@@ -151,8 +171,12 @@ export function buildMarkers({ scene, track, trackId, wallAt, land, surfaces }) 
     const eye = land.at(k - sample(32), 0);
     const yaw = alongRail ? railYaw(k, side) : Math.atan2(eye.x - a.x, a.y - eye.y);
     const center = (alongRail ? 1.72 : 2.07) * scale;
-    const key = turn && side < 0 ? 'left' : label;
-    if (!signs.has(key)) signs.set(key, signFace(label, side));
+    mountBoard(label, side, a, yaw, { width, height, center });
+  }
+
+  function mountBoard(label, side, a, yaw, { width, height, center }) {
+    const key = label === 'turn' && side < 0 ? 'left' : label;
+    if (!signs.has(key)) signs.set(key, signFace(label, side, columns));
     const face = new THREE.Mesh(signs.get(key), faces);
     face.position.set(a.x, a.h + center, -a.y);
     face.rotation.y = yaw;
@@ -194,6 +218,21 @@ export function buildMarkers({ scene, track, trackId, wallAt, land, surfaces }) 
     board(k, outside(k), 'turn');
   }
   track.sectors.forEach((s, i) => board(sample(s), course.sectorSides[i], 'S' + (i + 2)));
+  if (track.pit) {
+    const { rows, side, exit } = track.pit;
+    const split = rows.findIndex(row => row.separate);
+    // At Donington the fence starts two meters past the tip of the divider.
+    const entrance = rows[split + (trackId === 'donington' ? 0 : 3)];
+    const end = rows.find(row => row.s >= exit);
+    for (const [label, row, offset, eye] of [
+      ['PIT IN', entrance, -entrance.inside - 1, rows[Math.max(0, split - 14)]],
+      ['PIT OUT', end, end.outside + .96, rows.find(row => row.s >= exit - 17)],
+    ]) {
+      const a = { x: row.x + side * offset * row.nx, y: row.y + side * offset * row.ny, h: row.h };
+      const yaw = Math.atan2(eye.x - a.x, a.y - eye.y);
+      mountBoard(label, side, a, yaw, { width: 1.48, height: .89, center: 1.69 });
+    }
+  }
   batchParts(group);
   scene.add(group);
 }

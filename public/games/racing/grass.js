@@ -174,7 +174,7 @@ export function plantGrass(circuit) {
   const random = randomSequence(927 + N);
   const verge = scene.getObjectByName('Verge');
   const { shoulder } = verge.geometry.attributes;
-  const stride = shoulder.count / (2 * (N + 1));
+  const stride = verge.geometry.userData.sectionSize;
   const sample = vergeSampler(verge.geometry, stride);
   // Leave a narrow gap for the worn soil along the actual apron or shoulder.
   const edge = row => halfWidth + shoulder.getZ(row) - shoulder.getX(row) + .12 + .34 * shoulder.getY(row);

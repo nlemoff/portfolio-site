@@ -684,6 +684,31 @@ test('The Spa pit lane invalidates both laps at the timing line and hides the gu
   assert.deepEqual(await status(), [2, false, true]);
 });
 
+test('The pit lanes have continuous pavement and grass along the merge', async t => {
+  const page = await openGame(t);
+  for (const track of ['spa', 'monza', 'donington']) {
+    await page.locator(`[data-track="${track}"]`).click();
+    await page.locator('#watchSim').click();
+    await page.clock.runFor(80);
+    const result = await page.evaluate(() => {
+      const { T, scene } = window.__racing;
+      const { end, side, rows } = T.pit;
+      for (const row of rows) {
+        for (const offset of [-1.8, 0, 1.8]) {
+          const surface = T.surfaceAt(row.x + row.nx * offset, row.y + row.ny * offset);
+          if (surface !== 'road') return { s: row.s, offset, surface };
+        }
+      }
+      // The wall moves away from the lane before the exit line ends.
+      const k = end - 1, d = side * (T.edges.wallAt(k, side) - .6);
+      const shoulder = T.surfaceAt(T.X[k] + d * T.NX[k], T.Y[k] + d * T.NY[k]);
+      return { shoulder, signal: !!scene.getObjectByName('Pit exit signal') };
+    });
+    assert.deepEqual(result, { shoulder: 'grass', signal: true }, track);
+    await page.locator('#exitReplay').click();
+  }
+});
+
 test('The verge at the Spa hairpin meets the rail below the upper bank', async t => {
   const page = await openGame(t);
   await page.locator('#raceSetupBtn').click();
@@ -2099,6 +2124,11 @@ test('The sign posts and the fence brackets stay behind the collision rails', as
           if (point.y > T.edges.nearest(point.x, -point.z).h + 1.2) continue;
           if (inside(point.x, -point.z)) failures.push(point.toArray());
         }
+      }
+      const signal = scene.getObjectByName('Pit exit signal');
+      if (signal) {
+        signal.updateMatrixWorld(true);
+        for (const part of signal.children) check(part, part.matrixWorld);
       }
       const signs = scene.getObjectByName('Circuit markers'), posts = scene.getObjectByName('Fence posts');
       const steel = signs.children.find(mesh => mesh.material.map?.name === 'rail');

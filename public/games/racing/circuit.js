@@ -525,6 +525,9 @@ function asphaltMaterial(surfaces, width, track, wear) {
     shader.uniforms.gridLength = { value: startM - track.gridK * track.ds + 3 };
     if (pit) {
       shader.uniforms.pitLines = { value: new THREE.Vector4(pit.entry, pit.exit, pit.finish, startM) };
+      shader.uniforms.pitGates = { value: new THREE.Vector4(
+        pit.start * track.ds, pit.end * track.ds, pit.side, pit.paintedEntry ? 1 : 0,
+      ) };
     }
     shader.vertexShader = 'attribute vec2 groove; varying vec4 road;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n road = vec4(uv, groove);'
@@ -533,7 +536,7 @@ function asphaltMaterial(surfaces, width, track, wear) {
       varying vec4 road;
       uniform float width, gridLength;
       #ifdef PIT_LANE
-        uniform vec4 pitLines;
+        uniform vec4 pitLines, pitGates;
       #endif
       float paint(float d, float size, float filterWidth) {
         float coverage = 1. - smoothstep(abs(size - filterWidth), size + filterWidth, abs(d));
@@ -569,11 +572,27 @@ function asphaltMaterial(surfaces, width, track, wear) {
           float limit = min(abs(at - pitLines.x), abs(at - pitLines.y));
           line = max(paint(abs(x) - 1.78, .065, aa.x), paint(limit, .12, aa.y));
           float bay = abs(mod(at - pitLines.z, 8.) - 4.);
-          gridMark = paint(x - 2.03, .051, aa.x);
-          if (at > pitLines.x && at < pitLines.y && x > 2.) {
+          if (at > pitLines.x && at < pitLines.y) {
+            gridMark = paint(x - 2.03, .051, aa.x);
+          }
+          if (at > pitLines.x && at < pitLines.y && x > 2.1) {
             gridMark = max(gridMark, paint(bay, .044, aa.y));
           }
+          // Monza has a green island between the pit entry and the straight.
+          float island = pitGates.w * (1. - smoothstep(-1.95, -1.81, x));
+          island *= 1. - smoothstep(pitLines.x - 10., pitLines.x - 5., at);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.025,.29,.15), island * (.76 + .25 * grain));
         } else {
+          if (x * pitGates.z > width - .5) {
+            float entry = s - pitGates.x;
+            float merge = s - pitGates.y;
+            if (entry > -12. && entry < 6. && pitGates.w > .5) {
+              line *= paint(mod(entry, 3.) - 1.5, .89, aa.y);
+            }
+            if (merge > -8. && merge < 8.) {
+              line *= paint(mod(merge, 4.) - 2., 1.17, aa.y);
+            }
+          }
           before = mod(before + pitLines.w, lapLength);
           line = max(line, paint(min(before, lapLength - before), .11, aa.y));
         }
@@ -645,7 +664,7 @@ function receiveContact(material, contact) {
   return material;
 }
 
-function pavement({ scene, track: t, halfWidth, rubber, surfaces, contact, arcs }) {
+function pavement({ scene, track: t, halfWidth, rubber, surfaces, contact, arcs, pitVerge }) {
   const road = strip({ arcs, rubber });
   // On a steep bend, a diagonal across the full width cuts through the road surface.
   const spans = Math.ceil(2 * halfWidth);
@@ -668,7 +687,7 @@ function pavement({ scene, track: t, halfWidth, rubber, surfaces, contact, arcs 
   mesh.renderOrder = -2;
   scene.add(mesh);
   if (t.pit) {
-    const lane = new THREE.Mesh(pitPavement(t, geometry, spans), mesh.material);
+    const lane = new THREE.Mesh(pitPavement(t, geometry, spans, pitVerge), mesh.material);
     lane.name = 'Pit lane';
     lane.receiveShadow = true;
     lane.renderOrder = -2;
@@ -678,7 +697,7 @@ function pavement({ scene, track: t, halfWidth, rubber, surfaces, contact, arcs 
 
 // Each junction follows the exact outer vertices of the asphalt. The two
 // edges have different lengths and sample counts on the inside of a turn.
-function pitPavement(t, road, spans) {
+function pitPavement(t, road, spans, pitVerge) {
   const { pit } = t, { side, rows, boundaries } = pit;
   const inner = boundaries[1].points;
   // Continue the asphalt under the garage sill. The doors follow a straight
@@ -700,6 +719,16 @@ function pitPavement(t, road, spans) {
     const s = mix(from.s, to.s, u);
     const x = mix(from.x, to.x, u), y = mix(from.y, to.y, u);
     const nx = mix(from.nx, to.nx, u), ny = mix(from.ny, to.ny, u);
+    // Continue the grass to the edge of the lane where the rail flares
+    // away from the asphalt. The road shoulder is 35 cm wide.
+    if (index <= first || index >= last) {
+      const inner = side * ((a.x - x) * nx + (a.y - y) * ny);
+      const outer = side * ((b.x - x) * nx + (b.y - y) * ny);
+      const paved = Math.max(3.25, inner + .35);
+      const edge = outer > paved ? interpolate(a, b, (paved - inner) / (outer - inner)) : b;
+      pitVerge.push({ edge, rail: b, start: index === 0 || index === last });
+      b = edge;
+    }
     for (let j = 0; j <= width; j++) {
       const px = mix(a.x, b.x, j / width), py = mix(a.y, b.y, j / width);
       const d = side * ((px - x) * nx + (py - y) * ny);
@@ -1033,6 +1062,21 @@ function edges(circuit) {
       runoff.connect(3, -side, 2, arc);
     }
   }
+  // Keep the junctions in the same material and draw as the track verge.
+  const stride = soil.length / (3 * 2 * (t.N + 1));
+  for (const { edge, rail, start } of circuit.pitVerge) {
+    const width = Math.hypot(rail.x - edge.x, rail.y - edge.y);
+    for (const f of [0, .18, .82, 1]) {
+      const x = mix(edge.x, rail.x, f), y = mix(edge.y, rail.y, f);
+      const h = mix(edge.h, rail.h, f) + .02 - Math.min(width * .04, .055) * f;
+      const dry = smooth(grassPatch(x, y), .28, .86);
+      grass.setRGB(r * (.75 + .54 * dry), g * (.84 - .06 * dry), b * (1.08 + .21 * dry));
+      grass.multiplyScalar(f === 1 ? .46 : f === 0 ? .6 : .96);
+      verge.vertex(x, h, -y, x / 4, y / 4, grass);
+      soil.push(f * width, .14, f * width + .35);
+    }
+    if (!start) verge.connect(4, -t.pit.side);
+  }
   const concrete = receiveContact(concreteMaterial(t, rubber, surfaces.paint), contact);
   const turf = receiveContact(vergeMaterial(surfaces), contact);
   const parts = [[verge, turf, 'Verge'], [shoulder, concrete, 'Shoulder'], [runoff, concrete, 'Apron'], [curb, concrete, 'Curb']];
@@ -1040,7 +1084,10 @@ function edges(circuit) {
   if (grates) parts.push([grates, new THREE.MeshLambertMaterial({ vertexColors: true }), 'Drain grates']);
   for (const [part, material, name] of parts) {
     const mesh = new THREE.Mesh(part.geometry(), material);
-    if (part === verge) mesh.geometry.setAttribute('shoulder', new THREE.Float32BufferAttribute(soil, 3));
+    if (part === verge) {
+      mesh.geometry.setAttribute('shoulder', new THREE.Float32BufferAttribute(soil, 3));
+      mesh.geometry.userData.sectionSize = stride;
+    }
     mesh.name = name;
     mesh.receiveShadow = true;
     scene.add(mesh);
@@ -1054,7 +1101,7 @@ export function* buildCircuit(options) {
   options.curb = curbProfile(options.kerbWidth);
   options.scales = { '-1': shoulderScale(options, -1), '1': shoulderScale(options, 1) };
   const contact = { pose: new THREE.Vector4(), axles: new THREE.Vector3(), front: new THREE.Vector4() };
-  const paved = { ...options, contact, arcs: pavementArcs(options.track), rubber: tireWear(options) };
+  const paved = { ...options, contact, arcs: pavementArcs(options.track), rubber: tireWear(options), pitVerge: [] };
   pavement(paved);
   edges(paved);
   yield;
