@@ -32,8 +32,10 @@ export function recordDistance(trace, from, to, elapsed, step, a, b, spacing, le
   if (to <= from || to - from > 20) return;
   while (trace.k < trace.t.length) {
     const k = trace.k, distance = Math.min(length, k * spacing);
-    if (distance > to) break;
-    const f = Math.max(0, (distance - from) / (to - from));
+    // After a reverse crossing the car can move forward just behind the
+    // start line. Record a sample only when this step crosses its distance.
+    if (distance < from || distance > to) break;
+    const f = (distance - from) / (to - from);
     trace.t[k] = Math.max(0, elapsed - (1 - f) * step);
     trace.spd[k] = Math.hypot(mix(a.vx, b.vx, f), mix(a.vy, b.vy, f)) * 3.6;
     trace.thr[k] = mix(a.thr, b.thr, f);

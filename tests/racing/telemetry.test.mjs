@@ -133,6 +133,21 @@ test('Distance samples interpolate pedals and speed at the actual crossing', () 
   }
 });
 
+test('Driving forward after a reverse crossing leaves the rest of the lap unrecorded', () => {
+  const trace = { k: 0, t: Array(488).fill(-1), spd: [], thr: [], brk: [] };
+  const a = state(0);
+  const step = (from, to, time) => recordDistance(trace, from, to, time, .004, a, a, 4, 1945);
+  step(-.01, .01, .002);
+  step(.01, 1944.99, .6);
+  step(1944.98, 1944.99, .93);
+  step(1944.99, .01, .94);
+  assert.equal(trace.k, 1);
+  assert.equal(trace.t[25], -1);
+  step(3.99, 4.01, 2.002);
+  assert.equal(trace.k, 2);
+  assert.ok(Math.abs(trace.t[1] - 2) < 1e-9);
+});
+
 test('The review and live delta reach the finish time on a short final interval', () => {
   const times = [0, .2, .4, .5];
   for (const [distance, time] of [[-1, 0], [2, .1], [8, .4], [9, .45], [10, .5], [12, .5]]) {
