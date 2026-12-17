@@ -997,6 +997,41 @@ test('A throttle tap between frames lasts for the measured number of physics ste
   assert.deepEqual(samples, [1, 1, 1, 0, 0]);
 });
 
+test('The SN5 driver sees the same brake cue on the road and the instruments at Spa', async t => {
+  const page = await openGame(t);
+  await page.locator('[data-track="spa"]').click();
+  await page.locator('[data-car="sn5"]').click();
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-handling="simulation"]').click();
+  await page.locator('#setupAssist').click();
+  await page.locator('#setupDone').click();
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(160);
+  await page.evaluate(() => {
+    const { G, car, RL, placeCar, syncWheels } = window.__racing;
+    const k = RL.guide.brake.findIndex(v => v < 110 / 3.6);
+    Object.assign(G, { mode: 'racing', camMode: 3, t: 1 });
+    placeCar(k, 0);
+    Object.assign(car, { x: RL.X[k], y: RL.Y[k], d: RL.n[k], vx: 115 / 3.6,
+      psi: Math.atan2(RL.Y[k + 1] - RL.Y[k - 1], RL.X[k + 1] - RL.X[k - 1]) });
+    syncWheels();
+  });
+  await page.clock.runFor(16);
+  const cue = page.locator('#lineCue');
+  assert.ok(await cue.isVisible());
+  assert.equal(await page.locator('#pedalCue').textContent(), 'brake');
+  assert.match(await page.locator('#apexSpeed').textContent(), /^Apex \d+$/);
+  const arrows = () => page.evaluate(() => {
+    const line = window.__racing.scene.getObjectByName('Racing line');
+    return line.visible && line.material.uniforms.action.value.getHexString();
+  });
+  assert.equal(await arrows(), 'ff352d');
+  await page.keyboard.press('l');
+  await page.clock.runFor(32);
+  assert.equal(await arrows(), false);
+  assert.ok(await cue.isHidden());
+});
+
 test('The SN5 can brake on dry pavement without ABS and lock its wheels with Shift', async t => {
   const page = await openGame(t);
   const stops = await page.evaluate(() => {

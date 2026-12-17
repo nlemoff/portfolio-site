@@ -226,6 +226,37 @@ body:not(.driving, .replay) #hud { display: none; }
 
 #direction.reverse { color: #fff; background: #b82332; }
 
+#lineCue {
+  --cue: #ffe572;
+  position: absolute;
+  bottom: calc(100% + .38em);
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  padding-right: .6em;
+  background: var(--plate);
+  clip-path: polygon(.38em 0, 100% 0, calc(100% - .38em) 100%, 0 100%);
+  text-transform: uppercase;
+  white-space: nowrap;
+  letter-spacing: .025em;
+  text-shadow: none;
+}
+
+#lineCue[data-action="power"] { --cue: #5de6a5; }
+#lineCue[data-action="brake"] { --cue: var(--signal); }
+#pedalCue {
+  width: 4.5em;
+  padding: .25em .35em;
+  text-align: center;
+  font: italic 900 1.22em/1 "Barlow Condensed", sans-serif;
+  background: var(--cue);
+  color: #07111d;
+  clip-path: inherit;
+}
+#lineCue:has(#apexSpeed:empty) { padding-right: 0; }
+#apexSpeed { font-size: 1em; padding-right: .12em; }
+#apexSpeed:empty { display: none; }
+
 /* Leave an unobstructed center in the basement arcade. */
 @media (max-width: 600px), (max-height: 320px) {
   #hud { --edge: 9px; }

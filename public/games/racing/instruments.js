@@ -65,8 +65,24 @@ export function createInstruments(track, vehicle) {
   const speed = document.getElementById('spd');
   const direction = document.getElementById('direction');
   const level = document.getElementById('rpmLevel');
-  let lastSpeed, lastPercent, reverse;
-  return (car, ghost, speedKmh) => {
+  const cue = document.getElementById('lineCue');
+  cue.classList.add('hidden');
+  const pedal = document.getElementById('pedalCue');
+  const apex = document.getElementById('apexSpeed');
+  let lastSpeed, lastPercent, reverse, action, target;
+  return (car, ghost, speedKmh, advice) => {
+    if (action !== advice?.action) {
+      action = advice?.action;
+      cue.classList.toggle('hidden', !action);
+      if (action) {
+        cue.dataset.action = action;
+        pedal.textContent = action;
+      }
+    }
+    if (target !== advice?.target) {
+      target = advice?.target;
+      apex.textContent = target ? 'Apex ' + target : '';
+    }
     const kmh = Math.round(speedKmh);
     if (kmh !== lastSpeed) {
       speed.textContent = kmh;

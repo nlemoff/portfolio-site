@@ -1,0 +1,159 @@
+// All speeds are in m/s. The guide only reads the car state. It never sets a pedal or steering angle.
+const reactionTime = .42;
+const brakeMargin = .7;
+
+function curvature({ X, Y, N, len, kap }, i) {
+  // The average over six segments can hide the tightest part of a hairpin.
+  const a = (i + N - 1) % N, b = (i + 1) % N;
+  const dx = X[i] - X[a], dy = Y[i] - Y[a], ex = X[b] - X[i], ey = Y[b] - Y[i];
+  const chord = Math.hypot(dx + ex, dy + ey);
+  const local = 2 * Math.abs(dx * ey - dy * ex) / Math.max(1e-9, len[a] * len[i] * chord);
+  return Math.max(Math.abs(kap[i]), local);
+}
+
+// Calculate the speed that allows the driver to coast for the specified time
+// before brake pressure takes effect. Include drag and grade along the path.
+function coastLimit(i, seconds, speed, distance, coast) {
+  let limit = speed[i], remaining = limit * seconds, loss = 0;
+  for (let count = 0; count < speed.length && remaining > 0; count++) {
+    const j = (i + 1) % speed.length, ds = Math.min(distance[i], remaining);
+    if (ds <= 0) {
+      i = j;
+      continue;
+    }
+    loss += 2 * coast(speed[i], i) * ds;
+    const square = speed[i] ** 2 + (speed[j] ** 2 - speed[i] ** 2) * ds / distance[i];
+    limit = Math.min(limit, Math.sqrt(Math.max(1, square + loss)));
+    remaining -= ds;
+    i = j;
+  }
+  return limit;
+}
+
+// The simulated lap estimates the limit of the car. The guide leaves room for
+// changes in wheel load, a steering correction, and the time to move a foot.
+export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, acceleration, rearOffset }) {
+  const { N, len } = line;
+  const bend = new Float64Array(N), distance = new Float64Array(N), arc = new Float64Array(N + 1);
+  const turn = new Float64Array(N), drive = new Float64Array(N), speed = new Float64Array(N);
+  const brake = new Float64Array(N), release = new Float64Array(N), power = new Float64Array(N);
+  const lateralUse = (v, i) => v * v * bend[i] / lateral(v, i);
+  function cornerSpeed(i, share) {
+    if (lateralUse(top, i) <= share) return top;
+    let low = 0, high = top;
+    for (let step = 0; step < 17; step++) {
+      const mid = (low + high) / 2;
+      if (lateralUse(mid, i) <= share) low = mid;
+      else high = mid;
+    }
+    return low;
+  }
+
+  let slowest = 0;
+  for (let i = 0; i < N; i++) {
+    arc[i + 1] = arc[i] + len[i];
+    distance[i] = distanceAt(i);
+    bend[i] = curvature(line, i);
+    turn[i] = cornerSpeed(i, .80);
+    drive[i] = cornerSpeed(i, .55);
+    if (turn[i] < turn[slowest]) slowest = i;
+  }
+  // Work back from the tightest corner across the start line. Finish the
+  // main brake application before lateral transfer unloads the inside tires.
+  speed[slowest] = turn[slowest];
+  for (let n = 0; n < N; n++) {
+    const j = (slowest + N - n) % N, i = (j + N - 1) % N;
+    const v = speed[j], share = Math.min(1, Math.max(0, (.42 - lateralUse(v, i)) / .26));
+    const decel = share * braking(v, i) + coast(v, i);
+    speed[i] = Math.min(turn[i], Math.sqrt(Math.max(1, v * v + 2 * distance[i] * decel)));
+  }
+  for (let i = 0; i < N; i++) {
+    brake[i] = coastLimit(i, reactionTime, speed, distance, coast) + brakeMargin;
+    release[i] = coastLimit(i, reactionTime + .95, speed, distance, coast);
+    power[i] = Math.min(drive[i], coastLimit(i, reactionTime + .35, speed, distance, coast));
+    // Do not call for power in a short gap between two turns.
+    let j = i, ahead = distance[i];
+    while (ahead < turn[i] * reactionTime && (j + 1) % N !== i) {
+      j = (j + 1) % N;
+      if (ahead > drive[j] * reactionTime) break;
+      power[i] = Math.min(power[i], drive[j]);
+      ahead += distance[j];
+    }
+  }
+  return { brake, release, power, turn, arc, top, acceleration, rearOffset };
+}
+
+function positionOnLine({ X, Y, N, len }, car) {
+  // The line has a different length from the centerline, particularly at an apex.
+  let nearest = Infinity, index = 0, fraction = 0;
+  for (let offset = -6; offset <= 6; offset++) {
+    const i = ((car.idx + offset) % N + N) % N, j = (i + 1) % N;
+    const dx = X[j] - X[i], dy = Y[j] - Y[i], x = car.x - X[i], y = car.y - Y[i];
+    const t = Math.min(1, Math.max(0, (x * dx + y * dy) / Math.max(1e-9, len[i] ** 2)));
+    const squared = (x - dx * t) ** 2 + (y - dy * t) ** 2;
+    if (squared < nearest) {
+      nearest = squared;
+      index = i;
+      fraction = t;
+    }
+  }
+  return { index, fraction };
+}
+
+// Keep one speed label through the approach. A short change in curvature
+// inside a turn must not send the label to another corner.
+function preview(line, i, fraction, speed) {
+  const { N, len, guide: { brake, turn, top } } = line;
+  const range = Math.min(135, 12 + 3.2 * speed);
+  let distance = -fraction * len[i], bar = -1, apex = top;
+  for (let count = 0; count < N && distance < range; count++) {
+    const j = (i + 1) % N;
+    if (bar < 0 && brake[i] >= speed && brake[j] < speed) {
+      bar = distance + len[i] * (brake[i] - speed) / (brake[i] - brake[j]);
+    }
+    if (turn[i] < turn[(i + N - 1) % N] && turn[i] <= turn[j]) {
+      apex = Math.min(apex, turn[i]);
+    }
+    if (turn[j] > apex + 2) break;
+    distance += len[i];
+    i = j;
+  }
+  return { bar, target: apex < top ? Math.floor(apex * 3.6) : 0 };
+}
+
+export function readGuidance(line, car, time, previous) {
+  const { N, len, guide } = line;
+  const { index: i, fraction } = positionOnLine(line, car);
+  const j = (i + 1) % N;
+  const at = array => array[i] + (array[j] - array[i]) * fraction;
+  const speed = Math.hypot(car.vx, car.vy);
+  const elapsed = previous ? time - previous.since : Infinity;
+  const brake = at(guide.brake);
+  // Allow for the remaining deceleration as brake pressure falls.
+  const release = at(guide.release) + Math.min(2, Math.max(0, -.12 * car.ax));
+  const braking = previous?.action === 'brake';
+  // Allow for power during the time to release the throttle. Separate the
+  // thresholds for a new press and a held key to prevent rapid changes.
+  const limit = at(guide.power);
+  const margin = Math.min(.17 * limit, Math.max(.4, .24 * guide.acceleration(speed)));
+  const power = limit - margin - (previous?.action === 'power' ? 0 : Math.min(1.3, .08 * limit));
+  let action = 'coast';
+  if (braking ? speed > release : speed > brake) action = 'brake';
+  else if (speed < power) action = 'power';
+  if (elapsed < .28) {
+    if (braking && speed > release - 1.4) action = 'brake';
+    if (previous.action === 'coast' && speed < brake + 1.3) action = 'coast';
+  }
+  // Let the tires roll again before the next pedal request. A low car speed
+  // alone does not mean that the rear wheels can take more power.
+  // The center of the car moves sideways even in a tight turn with no rear slip.
+  const rearLateral = car.vy - guide.rearOffset * car.r;
+  const sliding = speed > 2 && (car.vx < 0 || Math.abs(rearLateral) > .22 * speed);
+  const wheelspin = Math.max(car.kap[2], car.kap[3]) > .30;
+  const locked = speed > 2 && Math.min(...car.kap) < -.5;
+  if (sliding || wheelspin || locked) action = 'coast';
+  const since = action === previous?.action ? previous.since : time;
+  const position = guide.arc[i] + fraction * len[i];
+  const { bar, target } = preview(line, i, fraction, speed);
+  return { action, since, position, speed, margin, target, bar: action === 'brake' ? -1 : bar };
+}

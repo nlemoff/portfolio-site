@@ -1,50 +1,70 @@
 import * as THREE from 'three';
+import { readGuidance } from './guidance.js';
+import { pavedHeight } from './road.js';
 
-const throttle = new THREE.Color('#42ed9b');
-const limit = new THREE.Color('#ffe572');
-const ease = new THREE.Color('#ff9937');
-const brake = new THREE.Color('#ff352d');
+const colors = {
+  power: new THREE.Color('#42ed9b'),
+  coast: new THREE.Color('#ffe572'),
+  brake: new THREE.Color('#ff352d'),
+};
 
-function guideMaterial() {
+function guideMaterial(length) {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, toneMapped: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    uniforms: {
+      lengthM: { value: length },
+      repeats: { value: Math.round(length / 3) / length },
+      origin: { value: 0 }, speed: { value: 0 }, margin: { value: 0 }, barAt: { value: -1 },
+      power: { value: colors.power }, coast: { value: colors.coast }, brake: { value: colors.brake },
+      action: { value: colors.coast },
+    },
     vertexShader: `
-      attribute vec4 cue;
+      attribute vec2 limits;
       varying vec2 path;
-      varying vec4 signal;
+      varying vec2 speeds;
       void main() {
         path = uv;
-        signal = cue;
+        speeds = limits;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }
     `,
     fragmentShader: `
+      uniform float lengthM, repeats, origin, speed, margin, barAt;
+      uniform vec3 power, coast, brake, action;
       varying vec2 path;
-      varying vec4 signal;
+      varying vec2 speeds;
       void main() {
         float depth = 1. / gl_FragCoord.w;
         float x = abs(path.x);
         float edge = clamp(.6 * fwidth(path.x), .001, .07);
-        float footprint = fwidth(path.y);
+        float footprint = fwidth(path.y) * repeats;
         float aa = clamp(.6 * footprint + edge, .002, .24);
-        float d = abs(fract(path.y + .86 * x) - .5);
+        float d = abs(fract(path.y * repeats + .86 * x) - .5);
         float arrow = 1. - smoothstep(.21 - aa, .21 + aa, d);
         // Merge distant chevrons into a continuous line to prevent flicker.
         arrow = mix(arrow, .64, smoothstep(.14, .52, footprint));
         float face = 1. - smoothstep(.255 - edge, .255 + edge, x);
         float rim = 1. - smoothstep(.29 - edge, .29 + edge, x);
+
+        // The near arrows show the same command as the instruments. Farther
+        // ahead, show what the current speed would require at each point.
+        float ahead = mod(path.y - origin + .5 * lengthM, lengthM) - .5 * lengthM;
+        vec3 forecast = mix(coast, power, smoothstep(0., .65, speeds.x - speed - margin));
+        forecast = mix(forecast, brake, smoothstep(-.35, .35, speed - speeds.y));
+        float nearM = max(8., .38 * speed);
+        vec3 cue = mix(action, forecast, smoothstep(nearM, nearM + 3., ahead));
         vec3 ink = vec3(.005, .011, .022);
-        vec3 color = mix(ink, signal.rgb, face);
+        vec3 color = mix(ink, cue, face);
         float alpha = (.17 + .73 * arrow) * rim;
 
-        // Keep each brake bar visible from the low driver camera.
-        float blur = clamp(.46 * fwidth(signal.a), .004, .25);
-        float bar = 1. - smoothstep(.21, .21 + 2. * blur, signal.a);
-        vec3 paint = mix(vec3(1.), vec3(1., .026, .015), smoothstep(.77 - edge, .77 + edge, x));
+        float blur = clamp(.46 * fwidth(path.y), .004, .25);
+        float bar = barAt < 0. ? 0. : 1. - smoothstep(.21, .21 + 2. * blur, abs(ahead - barAt));
+        vec3 paint = mix(vec3(1.), vec3(1., .026, .015), smoothstep(.68 - edge, .68 + edge, x));
         color = mix(color, paint, bar);
         alpha = max(alpha, .95 * bar);
         alpha *= smoothstep(1.2, 5., depth) * (1. - smoothstep(80., 135., depth));
+        alpha *= smoothstep(-20., -10., ahead) * (1. - smoothstep(110., 150., ahead));
         gl_FragColor = vec4(color, alpha);
         #include <colorspace_fragment>
       }
@@ -52,70 +72,78 @@ function guideMaterial() {
   });
 }
 
-export function createGuide(scene, track, line, halfWidth) {
-  const count = line.N;
-  const length = line.len.reduce((sum, segment) => sum + segment, 0);
-  const repeats = Math.round(length / 3) / length;
-  const positions = new THREE.BufferAttribute(new Float32Array(count * 6 * 3), 3);
-  const uv = new THREE.BufferAttribute(new Float32Array(count * 6 * 2), 2);
-  const cues = new THREE.BufferAttribute(new Float32Array(count * 6 * 4), 4);
+// Sample the same road triangles as the tires. The center, both edges of
+// the arrows, and the full brake bar must all follow the curved pavement.
+const offsets = [.86, .30, 0, -.30, -.86];
+const rowsPerSegment = 2;
+function ribbon(scene, track, line) {
+  const width = offsets.length, rows = line.N * rowsPerSegment;
+  const count = (rows + 1) * width;
+  const positions = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+  const uv = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
   const indices = [];
-  for (let i = 0; i < count * 6; i += 6) {
-    for (let j = i; j < i + 4; j += 2) indices.push(j, j + 1, j + 2, j + 1, j + 3, j + 2);
+  for (let row = 0; row <= rows; row++) {
+    const k = Math.floor(row / rowsPerSegment) % line.N, next = (k + 1) % line.N;
+    const t = (row % rowsPerSegment) / rowsPerSegment;
+    const sample = values => THREE.MathUtils.lerp(values[k], values[next], t);
+    const at = row === rows ? line.guide.arc[line.N] : line.guide.arc[k] + t * line.len[k];
+    for (let col = 0; col < width; col++) {
+      const i = row * width + col, offset = offsets[col];
+      const x = sample(line.X) + sample(track.NX) * offset;
+      const y = sample(line.Y) + sample(track.NY) * offset;
+      const h = pavedHeight(scene, x, y) ?? sample(track.H) + .02;
+      positions.setXYZ(i, x, h + .005, -y);
+      uv.setXY(i, offset, at);
+      if (row < rows && col + 1 < width) indices.push(i, i + 1, i + width, i + 1, i + width + 1, i + width);
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', positions);
   geometry.setAttribute('uv', uv);
-  geometry.setAttribute('cue', cues);
+  geometry.setAttribute('limits', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
   geometry.setIndex(indices);
-  const mesh = new THREE.Mesh(geometry, guideMaterial());
+  return geometry;
+}
+
+export function createGuide(scene, track, line) {
+  const geometry = ribbon(scene, track, line);
+  const material = guideMaterial(line.guide.arc[line.N]);
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'Racing line';
   mesh.renderOrder = 2;
   mesh.visible = false;
   scene.add(mesh);
 
-  const marks = new Uint8Array(count);
-  const color = new THREE.Color();
-  return function paintLine(visible) {
+  let profile, previous;
+  function show(visible) {
     mesh.visible = visible;
-    if (!visible) return;
-    marks.fill(0);
-    for (const k of line.brakePts) marks[k] = 1;
-    let distance = 0;
-    for (let k = 0; k < count; k++) {
-      const next = (k + 1) % count;
-      const width = marks[k] || marks[next] ? 1.02 : .37;
-      const len = line.len[k];
-      if (line.phase[k] === 2) color.lerpColors(ease, brake, Math.min(1, line.brk[k] * 1.25));
-      else color.copy(line.phase[k] === 1 ? limit : throttle);
-
-      // The road diagonal runs from the right edge to the next left edge.
-      // Split each guide segment there so that it stays on the pavement on steep turns.
-      const ax = track.X[k] - track.NX[k] * halfWidth;
-      const ay = track.Y[k] - track.NY[k] * halfWidth;
-      const dx = track.X[next] + track.NX[next] * halfWidth - ax;
-      const dy = track.Y[next] + track.NY[next] * halfWidth - ay;
-      for (let side = 0; side < 2; side++) {
-        const offset = side ? -width : width;
-        const x = line.X[k] + track.NX[k] * offset;
-        const y = line.Y[k] + track.NY[k] * offset;
-        const vx = line.X[next] + track.NX[next] * offset - x;
-        const vy = line.Y[next] + track.NY[next] * offset - y;
-        const det = vx * dy - vy * dx;
-        const along = ((ax - x) * dy - (ay - y) * dx) / det;
-        const across = ((ax - x) * vy - (ay - y) * vx) / det;
-        for (let row = 0; row < 3; row++) {
-          const i = 6 * k + row * 2 + side;
-          const t = row === 1 ? along : row / 2;
-          const h = THREE.MathUtils.lerp(track.H[k], track.H[next], row === 1 ? across : t);
-          const toBar = marks[k] ? t * len : marks[next] ? (1 - t) * len : 4;
-          positions.setXYZ(i, x + t * vx, h + .024, -(y + t * vy));
-          uv.setXY(i, offset, (distance + t * len) * repeats);
-          cues.setXYZW(i, color.r, color.g, color.b, toBar);
-        }
-      }
-      distance += len;
+    previous = null;
+    const u = material.uniforms;
+    u.origin.value = u.speed.value = u.margin.value = 0;
+    u.barAt.value = -1;
+    u.action.value = colors.power;
+    if (!visible || profile === line.guide) return;
+    profile = line.guide;
+    const limits = geometry.attributes.limits;
+    for (let row = 0; row <= line.N * rowsPerSegment; row++) {
+      const k = Math.floor(row / rowsPerSegment) % line.N, next = (k + 1) % line.N;
+      const t = (row % rowsPerSegment) / rowsPerSegment;
+      const power = THREE.MathUtils.lerp(profile.power[k], profile.power[next], t);
+      const brake = THREE.MathUtils.lerp(profile.brake[k], profile.brake[next], t);
+      for (let col = 0; col < offsets.length; col++) limits.setXY(row * offsets.length + col, power, brake);
     }
-    positions.needsUpdate = uv.needsUpdate = cues.needsUpdate = true;
-  };
+    limits.needsUpdate = true;
+  }
+  function update(car, time) {
+    const cue = readGuidance(line, car, time, previous);
+    const u = material.uniforms;
+    u.origin.value = cue.position;
+    u.speed.value = cue.speed;
+    u.margin.value = cue.margin;
+    u.barAt.value = cue.bar;
+    u.action.value = colors[cue.action];
+    previous = cue;
+    return cue;
+  }
+  return { show, update };
 }

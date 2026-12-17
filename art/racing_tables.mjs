@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { compileFunction } from 'node:vm';
 import { createTrackEdges } from '../public/games/racing/barriers.js';
 import * as driveline from '../public/games/racing/driveline.js';
+import { buildGuidance } from '../public/games/racing/guidance.js';
 import { roadProfile, tireLoads } from '../public/games/racing/road.js';
 import { TRACKS } from '../public/games/racing/tracks.js';
 
@@ -31,16 +32,18 @@ const source = [
 ].join('\n');
 
 export function createModel({ lineOffsets = {}, envelopes = {} } = {}) {
-  const imports = { LOOKS: {}, REAL_TRACKS: TRACKS, createTrackEdges, roadProfile, tireLoads, ...driveline, lineOffsets, envelopes };
+  const imports = { LOOKS: {}, REAL_TRACKS: TRACKS, createTrackEdges, buildGuidance, roadProfile, tireLoads, ...driveline, lineOffsets, envelopes };
   // Empty caches force the original calculations even if the previous tables are still on disk.
   const model = compileFunction(`
     "use strict";
     const prefs = { car: 'sn3', handling: 'original', assist: true };
     ${source}
     ${section('function trackH(', 'const canvas =')}
-    ${section('const envAt =', 'function lapSim(')}
+    let RL;
+    ${section('const envAt =', '// simulated lap and card stats')}
     return {
       TRACK_IDS, CAR_IDS, recordPrefix, prefs, ENV, loadLayout, buildRacingLine, applyCar, envFor,
+      buildLap() { RL = buildRacingLine(); lapSim(RL); return RL; },
       get track() { return T; }, VP, car, physStep, placeCar, syncWheels, virtualDriver, vdReset, PEAK,
     };
   `, Object.keys(imports), { filename: 'racing/index.html' });
