@@ -66,6 +66,22 @@ test('The SN3 settles after a short turn with the pedals released', () => {
   }
 });
 
+test('ABS controls wheel slip while the driver increases pedal pressure', () => {
+  for (const handling of ['simulation', 'damp']) {
+    for (const id of ['sn3', 'sn4', 'sn5']) {
+      const { car, prefs, physStep, PEAK } = rollingStart(id, 11, handling);
+      prefs.assist = true;
+      let peak = 0;
+      for (let i = 0; i < 240 && car.vx > 3; i++) {
+        physStep(dt, { delta: 0, thr: 0, brake: 1 }, true);
+        peak = Math.max(peak, -Math.min(...car.kap));
+      }
+      assert.ok(peak > .7 * PEAK.k && peak < 1.5 * PEAK.k, id + ' ' + handling + ' slip ' + peak);
+      assert.ok(car.vx <= 3, id + ' ' + handling);
+    }
+  }
+});
+
 test('The driver aid can stop each car without brake lock on level pavement with ABS off', () => {
   for (const handling of ['simulation', 'damp']) {
     for (const id of ['sn3', 'sn4', 'sn5']) {
