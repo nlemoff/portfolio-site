@@ -6,7 +6,7 @@ import { buildSpeedway } from './speedway.js';
 import { banking } from './banking.js';
 import { roggia } from './roggia.js';
 import { parabolica } from './parabolica.js';
-import { parkBridge } from './park.js';
+import { parkBridge, viewingBank } from './park.js';
 
 const steel = 0x474f54, silver = 0xb7bec0, ivory = 0xefece0, iron = 0x212930;
 
@@ -934,5 +934,6 @@ export function buildLandmarks({ scene, trackId, land, surfaces }) {
   } else if (trackId === 'donington') {
     site(426, 35, [8, 9], radar);
     site(634, 29, [23, 23], parts => parkBridge(parts, surfaces.venue), 1.87);
+    site(675, -40, null, viewingBank, Math.PI - .12);
   }
 }

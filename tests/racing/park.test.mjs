@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from '../../public/games/vendor/three.module.min.js';
-import { parkBridge } from '../../public/games/racing/park.js';
+import { parkBridge, viewingBank } from '../../public/games/racing/park.js';
 
 function bridge() {
   const group = new THREE.Group();
@@ -53,4 +53,29 @@ test('The gate, piers, and bank fit within the Donington clearing', () => {
   assert.ok(min.z > -23 && max.z < 23);
   const gate = new THREE.Raycaster(new THREE.Vector3(-16, 5.75, 0), new THREE.Vector3(1, 0, 0));
   assert.ok(gate.intersectObject(group)[0].distance < 5);
+});
+
+test('The spectators stand behind the rail and follow the Donington slope', () => {
+  const group = new THREE.Group();
+  const ground = (x, z) => .09 * x - .17 * z + .2 * Math.sin(.33 * x);
+  const posts = [];
+  function box(color, center, size) {
+    if (size[1] > 1) posts.push({ center, size });
+  }
+  viewingBank({ group, box, beam() {}, ground });
+  for (const { center: [x, y, z], size } of posts) {
+    assert.ok(Math.abs(y - ground(x, z)) < size[1] / 2);
+  }
+  const places = group.userData.places;
+  assert.ok(places.length > 12);
+  for (const [x, y, z] of places) {
+    assert.ok(z + .65 < 1.8);
+    assert.ok(y <= ground(x, z) && y >= ground(x, z) - .04);
+  }
+  const fabric = group.getObjectByName('Spectator parasols').geometry;
+  const { position, normal } = fabric.attributes;
+  for (let i = 0; i < position.count; i++) {
+    assert.ok(position.getY(i) > ground(position.getX(i), position.getZ(i)) + 1.77);
+    assert.ok(Math.abs(new THREE.Vector3().fromBufferAttribute(normal, i).lengthSq() - 1) < .001);
+  }
 });

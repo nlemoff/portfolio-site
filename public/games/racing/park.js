@@ -329,3 +329,71 @@ export function parkBridge({ group, ground, box }, masonry) {
   bank(work, ground);
   group.add(work.mesh());
 }
+
+// The cloth dips between the ribs. All three covers share one mesh.
+function parasols({ group, ground, box, beam }) {
+  const positions = [], colors = [], indices = [];
+  const tint = new THREE.Color();
+  const ribs = 10, steps = 8;
+  for (const [x, z, radius, color] of [[-17, -2.2, 1.63, 0xa31d30], [-5, -2.8, 1.48, 0x235281], [13, -2.1, 1.71, 0x264e4d]]) {
+    const base = ground(x, z), peak = base + 2.86;
+    box(0xc8c7bd, [x, base + 1.36, z], [.055, 3.14, .055]);
+    for (let panel = 0; panel < ribs; panel++) {
+      const angle = panel * Math.PI * 2 / ribs + x;
+      const dx = radius * Math.cos(angle), dz = radius * Math.sin(angle);
+      beam(0xa3a39b, [x, peak - .43, z], [x + dx * .76, peak - .323, z + dz * .76], .025);
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, theta = angle + u * Math.PI * 2 / ribs;
+        const fold = 4 * u * (1 - u);
+        for (let i = 0; i <= steps; i++) {
+          // The last strip hangs below the rim. The pole covers the inner ring.
+          const t = Math.max(.014, Math.min(1, i / (steps - 1)));
+          const hem = i === steps;
+          const r = radius * t * (1 - .038 * fold) + (hem ? .009 : 0);
+          const drop = .16 * t + .34 * t * t + .044 * t * fold + (hem ? .104 + .053 * fold : 0);
+          const k = positions.length / 3;
+          positions.push(x + r * Math.cos(theta), peak - drop, z + r * Math.sin(theta));
+          tint.setHex(panel % 2 ? 0xf6efdd : color).multiplyScalar((hem ? .58 : 1) - .11 * fold);
+          colors.push(tint.r, tint.g, tint.b);
+          if (j && i) {
+            const a = k - steps - 2;
+            indices.push(a, k - 1, k, a, k, a + 1);
+          }
+        }
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  updateIndexedNormals(geometry);
+  const fabric = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  fabric.name = 'Spectator parasols';
+  fabric.castShadow = fabric.receiveShadow = true;
+  group.add(fabric);
+}
+
+export function viewingBank(parts) {
+  const { group, ground, box, beam } = parts;
+  group.name = 'Donington viewing bank';
+  const random = randomSequence(191);
+  const places = [];
+  for (let x = -24; x <= 24; x += 2) {
+    const y = ground(x, 1.8);
+    box(0x887559, [x, y + .44, 1.8], [.115, 1.43, .115]);
+    if (x === 24) break;
+    const next = ground(x + 2, 1.8);
+    for (const h of [.46, 1.05]) {
+      beam(0xa18b6a, [x, y + h, 1.87], [x + 2, next + h, 1.87], .089);
+      box(0x454641, [x, y + h, 1.92], [.047, .047, .018]);
+    }
+    if (random() < .21) continue;
+    for (const dx of [.5, 1.5]) {
+      const u = x + dx + (random() - .5) * .12, z = .59 + random() * .4;
+      places.push([u, ground(u, z) - .025, z]);
+    }
+  }
+  group.userData.places = places;
+  parasols(parts);
+}

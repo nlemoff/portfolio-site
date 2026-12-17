@@ -329,6 +329,12 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
   function table(base, x, z) {
     person(base, x, 0, z, (random() - .5) * .3, choose(seated, .63, x, z));
   }
+  function bank(group) {
+    group.updateMatrixWorld();
+    for (const [x, y, z] of group.userData.places) {
+      person(group.matrixWorld, x, y, z, .25 + (random() - .5) * .79, choose(standing, .86, x, z));
+    }
+  }
   function terrace(base, x, y, z, row) {
     for (let i = -3; i <= 3; i++) {
       const offset = x + i * .717;
@@ -418,5 +424,5 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
       addPeople(instances, levels, [275]);
     }
   }
-  return { stand, table, terrace, pit, service, marshal, finish, carPosition };
+  return { stand, table, bank, terrace, pit, service, marshal, finish, carPosition };
 }

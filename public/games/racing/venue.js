@@ -958,6 +958,7 @@ export function* buildVenue(circuit) {
     yield;
     buildMarshalPosts(circuit, spectators, style);
     if (circuit.trackId === 'monza') seatParabolica(circuit.scene, state.flags, spectators);
+    if (circuit.trackId === 'donington') spectators.bank(circuit.scene.getObjectByName('Donington viewing bank'));
   }
   spectators.finish();
   return state;
