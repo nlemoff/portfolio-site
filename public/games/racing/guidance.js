@@ -122,12 +122,31 @@ function preview(line, i, fraction, speed) {
   return { bar, target: apex < top ? Math.floor(apex * 3.6) : 0 };
 }
 
+function recoveryReason(line, car, speed, i, j) {
+  if (car.rev) return 'Reverse';
+  const alignment = Math.cos(car.psi) * (line.X[j] - line.X[i]) + Math.sin(car.psi) * (line.Y[j] - line.Y[i]);
+  if (alignment < 0) return 'Wrong way';
+  if (Math.max(car.kap[2], car.kap[3]) > .30) return 'Wheelspin';
+  if (speed <= 2) return '';
+  if (Math.min(...car.kap) < -.5) return 'Lockup';
+  // Without a slide, the center of the car still moves sideways in a hairpin.
+  const lateral = car.vy - line.guide.rearOffset * car.r;
+  return car.vx < 0 || Math.abs(lateral) > .22 * speed ? 'Slide' : '';
+}
+
 export function readGuidance(line, car, time, previous) {
   const { N, len, guide } = line;
   const { index: i, fraction } = positionOnLine(line, car);
   const j = (i + 1) % N;
   const at = array => array[i] + (array[j] - array[i]) * fraction;
   const speed = Math.hypot(car.vx, car.vy);
+  const position = guide.arc[i] + fraction * len[i];
+  // The forward speed profile applies only while the tires follow the road.
+  const reason = recoveryReason(line, car, speed, i, j);
+  if (reason) {
+    const since = previous?.reason === reason ? previous.since : time;
+    return { action: 'coast', reason, since, position, speed, margin: 0, target: 0, bar: -1 };
+  }
   const elapsed = previous ? time - previous.since : Infinity;
   const brake = at(guide.brake);
   // Allow for the remaining deceleration as brake pressure falls.
@@ -145,16 +164,7 @@ export function readGuidance(line, car, time, previous) {
     if (braking && speed > release - 1.4) action = 'brake';
     if (previous.action === 'coast' && speed < brake + 1.3) action = 'coast';
   }
-  // Let the tires roll again before the next pedal request. A low car speed
-  // alone does not mean that the rear wheels can take more power.
-  // The center of the car moves sideways even in a tight turn with no rear slip.
-  const rearLateral = car.vy - guide.rearOffset * car.r;
-  const sliding = speed > 2 && (car.vx < 0 || Math.abs(rearLateral) > .22 * speed);
-  const wheelspin = Math.max(car.kap[2], car.kap[3]) > .30;
-  const locked = speed > 2 && Math.min(...car.kap) < -.5;
-  if (sliding || wheelspin || locked) action = 'coast';
   const since = action === previous?.action ? previous.since : time;
-  const position = guide.arc[i] + fraction * len[i];
   const { bar, target } = preview(line, i, fraction, speed);
   // On exit, finish the current brake request before the next faster apex appears.
   const nextFaster = action === 'brake' && target >= Math.floor(speed * 3.6);

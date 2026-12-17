@@ -17,7 +17,9 @@ function spa(handling, assist) {
 }
 
 function setPosition({ line, car }, index, kmh) {
-  Object.assign(car, { idx: index, x: line.X[index], y: line.Y[index], vx: kmh / 3.6 });
+  const next = (index + 1) % line.N;
+  const psi = Math.atan2(line.Y[next] - line.Y[index], line.X[next] - line.X[index]);
+  Object.assign(car, { idx: index, x: line.X[index], y: line.Y[index], vx: kmh / 3.6, psi });
 }
 
 test('The first Spa brake cue depends on the actual approach speed of the SN5', () => {
@@ -87,10 +89,32 @@ test('A slow car with spinning rear wheels gets a coast cue without any change t
   const before = structuredClone(car);
   const slide = readGuidance(line, car, 0);
   assert.equal(slide.action, 'coast');
+  assert.equal(slide.reason, 'Wheelspin');
   assert.deepEqual(car, before);
   car.kap.fill(0);
   assert.equal(readGuidance(line, car, .05, slide).action, 'coast');
   assert.equal(readGuidance(line, car, .35, slide).action, 'power');
+});
+
+test('The guide cancels a forward brake marker if the car loses grip or direction', () => {
+  const run = setup('spa', 'mapped');
+  setPosition(run, 3, 118);
+  const { car, line } = run;
+  const approach = readGuidance(line, car, 0);
+  assert.equal(approach.action, 'power');
+  assert.ok(approach.target && approach.bar > 0);
+  for (const [reason, change] of [
+    ['Wrong way', { psi: car.psi + Math.PI }],
+    ['Reverse', { rev: true, vx: -2 }],
+    ['Lockup', { kap: [-.92, 0, 0, 0] }],
+    ['Slide', { vy: 8 }],
+  ]) {
+    const cue = readGuidance(line, { ...car, ...change }, .1, approach);
+    assert.equal(cue.action, 'coast', reason);
+    assert.equal(cue.reason, reason);
+    assert.equal(cue.target, 0);
+    assert.equal(cue.bar, -1);
+  }
 });
 
 test('The guide interpolates across the start line even when the nearest track sample changes', () => {

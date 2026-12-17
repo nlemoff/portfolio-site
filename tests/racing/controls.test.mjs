@@ -1117,6 +1117,20 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   const range = await page.evaluate(() =>
     window.__racing.scene.getObjectByName('Racing line').material.uniforms.cueRange.value);
   assert.ok(range > 11.6);
+  await page.evaluate(() => {
+    const { car, placeCar, syncWheels } = window.__racing;
+    placeCar(3);
+    car.psi += Math.PI;
+    car.vx = 8 / 3.6;
+    syncWheels();
+  });
+  await page.clock.runFor(16);
+  assert.equal(await page.locator('#pedalCue').textContent(), 'coast');
+  assert.equal(await page.locator('#apexSpeed').textContent(), 'Wrong way');
+  assert.equal(await arrows(), 'ffe572');
+  const bar = await page.evaluate(() =>
+    window.__racing.scene.getObjectByName('Racing line').material.uniforms.barAt.value);
+  assert.equal(bar, -1);
   await page.keyboard.press('l');
   await page.clock.runFor(32);
   assert.equal(await arrows(), false);

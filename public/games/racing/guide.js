@@ -169,7 +169,7 @@ export function createGuide(scene, track, line) {
     u.margin.value = cue.margin;
     u.barAt.value = cue.bar;
     u.action.value = colors[cue.action];
-    u.cueRange.value = visibleRange(camera, cue, car.idx);
+    u.cueRange.value = cue.reason ? u.lengthM.value : visibleRange(camera, cue, car.idx);
     previous = cue;
     return cue;
   }

@@ -77,7 +77,7 @@ export function createInstruments(track, vehicle) {
   cue.classList.add('hidden');
   const pedal = document.getElementById('pedalCue');
   const apex = document.getElementById('apexSpeed');
-  let lastSpeed, lastPercent, reverse, action, target;
+  let lastSpeed, lastPercent, reverse, action, target, reason;
   return (car, ghost, speedKmh, advice) => {
     if (action !== advice?.action) {
       action = advice?.action;
@@ -87,9 +87,10 @@ export function createInstruments(track, vehicle) {
         pedal.textContent = action;
       }
     }
-    if (target !== advice?.target) {
+    if (target !== advice?.target || reason !== advice?.reason) {
       target = advice?.target;
-      apex.textContent = target ? 'Apex ' + target : '';
+      reason = advice?.reason;
+      apex.textContent = reason || (target ? 'Apex ' + target : '');
     }
     const kmh = Math.round(speedKmh);
     if (kmh !== lastSpeed) {
