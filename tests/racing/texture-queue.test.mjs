@@ -63,6 +63,20 @@ test('An oversized panorama uses the normal image path so Three.js flips it only
   assert.equal(map.flipY, true);
 });
 
+test('The next free decoder takes a large atlas first and keeps the order of the other maps', async t => {
+  const { queue, jobs, uploads, add } = decoder(t);
+  queue.setVisible(true);
+  for (const name of ['bark', 'grass', 'stone', 'sky', 'paint', 'rubber']) add(name);
+  queue.queue(new Texture({ width: 3840, height: 3072 }), 'visitors');
+  assert.equal(jobs.length, 4);
+  for (const job of jobs) {
+    job.complete();
+    await settle();
+  }
+  assert.deepEqual(uploads, ['bark', 'grass', 'stone', 'sky', 'visitors', 'paint', 'rubber']);
+  assert.equal(queue.decoding, 0);
+});
+
 test('A change of circuit or an early draw cancels the corresponding upload', async t => {
   const { queue, jobs, uploads, released, add } = decoder(t);
   queue.setVisible(true);

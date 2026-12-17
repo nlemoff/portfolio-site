@@ -36,9 +36,17 @@ export function textureQueue(renderer) {
   function cancel(event) {
     finish(event.target);
   }
+  function nextTexture() {
+    // An RGBA map of 32 MiB or more can keep one decoder busy long after the other three finish.
+    for (const texture of pending.keys()) {
+      const { width, height } = texture.image;
+      if (width * height >= 8 * 1024 * 1024) return texture;
+    }
+    return pending.keys().next().value;
+  }
   function pump() {
     while (visible && active < 4 && pending.size) {
-      const [texture, source] = pending.entries().next().value;
+      const texture = nextTexture(), source = pending.get(texture);
       pending.delete(texture);
       active++;
       prepare(texture, source).finally(() => {
