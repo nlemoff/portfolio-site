@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateIndexedNormals } from './geometry.js';
 import { wetClearcoat } from './wet-coat.js';
 import { batchParts, disposeGroup } from './graphics.js';
 import { solidSpokes, splitSpoke, sweepSpokes } from './spokes.js';
@@ -157,7 +158,7 @@ function surface(position, uv, indices) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
+  updateIndexedNormals(geometry);
   return geometry;
 }
 
@@ -370,9 +371,10 @@ function buildWheel(VP, m, exposure) {
   // The split spokes flare to the barrel and leave clearance for the brake caliper.
   const spokes = VP.id === 'sn3' ? 7 : 8;
   const shape = splitSpoke(rim, spokes), solid = solidSpokes(m.rim, spokes);
-  for (let i = 0; i < spokes; i++) {
-    const part = plate(spin, solid, shape.outline, face - .011, .014, shape.bevel);
-    part.rotation.z = i * turn / spokes;
+  const spoke = plate(spin, solid, shape.outline, face - .011, .014, shape.bevel);
+  const position = spoke.position.toArray();
+  for (let i = 1; i < spokes; i++) {
+    mesh(spin, spoke.geometry, solid, position).rotation.z = i * turn / spokes;
   }
   // Keep the stationary brake caliper and the metal rotor visible through the gaps.
   const swept = new THREE.MeshStandardMaterial({
@@ -1634,7 +1636,9 @@ function ghostDepth(group) {
 }
 
 export function makeCar(VP, ghost = false, stripes = false, surfaces = {}) {
-  const g = new THREE.Group(), body = new THREE.Group();
+  // Three.js applies the depth material only to a scene. Draw the car shadow without the circuit.
+  const g = ghost ? new THREE.Group() : new THREE.Scene();
+  const body = new THREE.Group();
   g.rotation.order = 'YZX';
   g.add(body);
   const ghostMaterial = ghost ? ghostFinish() : null;

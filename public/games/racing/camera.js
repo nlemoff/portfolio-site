@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { railSamples } from './circuit.js';
 
 const { clamp, lerp, degToRad } = THREE.MathUtils;
 export const raceCameras = ['Near', 'Far', 'Onboard', 'Driver'];
@@ -20,32 +19,6 @@ export function focusOnCar(camera, car, x, y) {
   });
   const [hit] = ray.intersectObjects(parts, false);
   return hit ? -hit.point.applyMatrix4(camera.matrixWorldInverse).z : null;
-}
-
-// A hairpin can put distant parts of the lap beside the car. Index the visible
-// rails by position. Include the reach of the far camera and its clearance.
-function indexRails(track, wallAt) {
-  const cells = new Map(), reach = 7;
-  const cell = x => Math.floor(x / 12);
-  const key = (x, y) => x * 8192 + y;
-  for (const side of [-1, 1]) {
-    const points = railSamples(track, side, wallAt).map(i => {
-      const offset = side * wallAt(i, side);
-      return { x: track.X[i] + offset * track.NX[i], y: track.Y[i] + offset * track.NY[i] };
-    });
-    for (let i = 0; i < points.length; i++) {
-      const a = points[i], b = points[(i + 1) % points.length];
-      const segment = { a, b };
-      for (let x = cell(Math.min(a.x, b.x) - reach); x <= cell(Math.max(a.x, b.x) + reach); x++) {
-        for (let y = cell(Math.min(a.y, b.y) - reach); y <= cell(Math.max(a.y, b.y) + reach); y++) {
-          const id = key(x, y);
-          if (!cells.has(id)) cells.set(id, []);
-          cells.get(id).push(segment);
-        }
-      }
-    }
-  }
-  return car => cells.get(key(cell(car.x), cell(car.y))) ?? [];
 }
 
 // Project the rail onto the ray from the car to the camera. Keep half a meter
@@ -72,9 +45,9 @@ function wallClearance(segments, car, dx, dy) {
   return Math.max(0, distance);
 }
 
-export function createRaceCamera(camera, track, wallAt, project, trackH) {
+export function createRaceCamera(camera, track, project, trackH) {
   const target = new THREE.Vector3();
-  const nearbyRails = indexRails(track, wallAt);
+  const { nearbyRails, wallAt } = track.edges;
   const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let mode, speed = 0, surge = 0, sway = 0, turn = 0;
   let extension = 0, grade = 0;

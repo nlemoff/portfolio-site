@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { curbProfile, pavedHeight, roadProfile, surfaceHeight, tireLoads, tireSurface } from '../../public/games/racing/road.js';
+import { curbProfile, grassHeight, pavedHeight, roadProfile, surfaceHeight, tireLoads, tireSurface } from '../../public/games/racing/road.js';
 
 const g = 9.81;
 function straight(grades) {
@@ -125,4 +125,7 @@ test('The tire uses the visible surface where the apron covers the grass', () =>
   assert.ok(Math.abs(pavedHeight(scene, 1.25, -.1) - .02) < 1e-6);
   assert.equal(pavedHeight(scene, 2.25, -.1), null);
   assert.equal(pavedHeight(scene, 1.25, .1), null);
+  assert.equal(grassHeight(scene, 2.25, -.1), 0);
+  assert.equal(grassHeight(scene, 1.25, -.1), null);
+  assert.equal(grassHeight(scene, 1.25, .1), null);
 });

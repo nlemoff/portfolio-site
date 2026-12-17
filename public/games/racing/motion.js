@@ -35,8 +35,7 @@ const sampling = `
   varying vec2 st;
   uniform sampler2D image, depth;
   uniform vec2 pixel, extent, clip, lensShift;
-  float rangeAt(vec2 uv) {
-    float z = texture2D(depth, uv).r;
+  float linearDepth(float z) {
     return clip.x * clip.y / (clip.y - z * (clip.y - clip.x));
   }
 `;
@@ -73,7 +72,7 @@ const lighting = sampling + `
   vec3 viewAt(ivec2 texel) {
     texel = clamp(texel, ivec2(0), textureSize(depth, 0) - 1);
     vec2 uv = (vec2(texel) + .5) * pixel;
-    return vec3((uv * 2. - 1. + lensShift) * extent, -1.) * rangeAt(uv);
+    return vec3((uv * 2. - 1. + lensShift) * extent, -1.) * linearDepth(texelFetch(depth, texel, 0).r);
   }
   vec3 tangentAt(ivec2 center, vec3 point, ivec2 delta) {
     vec3 a = viewAt(center + delta) - point;
@@ -123,11 +122,13 @@ const expose = sampling + `
   uniform vec3 sun;
   // Restore small variations in paint, fabric and asphalt. Reduce the gain at hard edges.
   vec3 detail(vec3 center) {
-    vec2 dx = vec2(pixel.x, 0.), dy = vec2(0., pixel.y);
-    vec3 a = textureLod(image, st - dx, 0.).rgb;
-    vec3 b = textureLod(image, st + dx, 0.).rgb;
-    vec3 c = textureLod(image, st - dy, 0.).rgb;
-    vec3 d = textureLod(image, st + dy, 0.).rgb;
+    // The detail pass and source have the same size. Read the four adjacent texels directly.
+    ivec2 origin = ivec2(gl_FragCoord.xy), last = textureSize(image, 0) - 1;
+    ivec2 dx = ivec2(1, 0), dy = ivec2(0, 1);
+    vec3 a = texelFetch(image, max(origin - dx, ivec2(0)), 0).rgb;
+    vec3 b = texelFetch(image, min(origin + dx, last), 0).rgb;
+    vec3 c = texelFetch(image, max(origin - dy, ivec2(0)), 0).rgb;
+    vec3 d = texelFetch(image, min(origin + dy, last), 0).rgb;
     vec3 lo = min(min(a, b), min(c, d));
     vec3 hi = max(max(a, b), max(c, d));
     vec3 range = (hi - lo) / (.045 + hi);
@@ -184,7 +185,7 @@ const expose = sampling + `
   void main() {
     vec2 p = (st * 2. - 1.) * extent;
     vec4 center = texture2D(image, st);
-    vec3 color = shutter == 0. && focus == 0. ? detail(center.rgb) : capture(center, rangeAt(st));
+    vec3 color = shutter == 0. && focus == 0. ? detail(center.rgb) : capture(center, linearDepth(texture2D(depth, st).r));
     vec4 nearLight = textureLod(light, st, 0.);
     vec4 broadLight = textureLod(light, st, 2.);
     float shade = mix(nearLight.a, broadLight.a, .27);
@@ -245,7 +246,15 @@ export function createCameraEffects(renderer, camera, afterExposure) {
   const aperturePass = pass(expose, false), printPass = pass(develop, true);
   aperturePass.material.transparent = true;
   let hdr, light, shadow, disk, conditions, lensEnabled = false, prior = false;
-  let film, sample = 0;
+  let film, sample = 0, compiled = false;
+  let pendingPrograms = [];
+  const pendingMaps = new Set();
+
+  function resetPreparation() {
+    compiled = false;
+    pendingPrograms.length = 0;
+    pendingMaps.clear();
+  }
 
   function releasePhoto() {
     film?.dispose();
@@ -253,6 +262,7 @@ export function createCameraEffects(renderer, camera, afterExposure) {
   }
 
   function disposePasses() {
+    resetPreparation();
     // These four meshes share one plane outside the circuit scene.
     plane.dispose();
     for (const mesh of [lightPass, exposurePass, aperturePass, printPass]) mesh.material.dispose();
@@ -387,17 +397,60 @@ export function createCameraEffects(renderer, camera, afterExposure) {
       camera.updateMatrixWorld();
     }
   }
+  function compile(scene) {
+    if (!supported) return renderer.compile(scene, camera);
+    // Compile in the same color space as the HDR pass without a display-size buffer.
+    renderer.compile(printPass, camera);
+    renderer.compile(exposurePass, camera);
+    const previous = renderer.getRenderTarget();
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+    try {
+      renderer.setRenderTarget(target);
+      renderer.compile(lightPass, camera);
+      return renderer.compile(scene, camera);
+    } finally {
+      renderer.setRenderTarget(previous);
+      target.dispose();
+    }
+  }
+  function prepare(scene) {
+    if (!compiled) {
+      for (const { map } of compile(scene)) {
+        if (map?.isCanvasTexture) pendingMaps.add(map);
+      }
+      compiled = true;
+      // Three.js waits for the linker on the first uniform query. Only poll parallel compilers.
+      if (renderer.extensions.has('KHR_parallel_shader_compile')) {
+        pendingPrograms = renderer.info.programs.slice();
+      }
+      return;
+    }
+    // Keep the menu responsive while the GPU links programs and accepts the canvas maps.
+    const deadline = performance.now() + 4;
+    for (let i = pendingPrograms.length - 1; i >= 0; i--) {
+      const item = pendingPrograms[i];
+      if (item.program && !item.isReady()) continue;
+      if (item.program) item.getUniforms();
+      pendingPrograms.splice(i, 1);
+      if (performance.now() >= deadline) return;
+    }
+    for (const map of pendingMaps) {
+      renderer.initTexture(map);
+      pendingMaps.delete(map);
+      if (performance.now() >= deadline) return;
+    }
+  }
   function install(scene, preferences) {
     conditions = preferences;
-    let prepared = false;
+    resetPreparation();
     scene.onBeforeRender = () => {
       if (renderer.getRenderTarget()) return;
-      if (!prepared && supported) renderer.compile(printPass, camera);
+      if (!compiled && supported) renderer.compile(printPass, camera);
       begin();
-      if (prepared) return;
+      if (compiled) return;
       // Request all circuit shaders together. Use the same color space as the first race frame.
       renderer.compile(scene, camera);
-      prepared = true;
+      compiled = true;
     };
     // Three.js resolves both multisample attachments before it calls onAfterRender.
     scene.onAfterRender = finish;
@@ -422,5 +475,9 @@ export function createCameraEffects(renderer, camera, afterExposure) {
     uniforms.focus.value = reduced.matches ? 0 : focalDistance;
   }
   function resetShutter() { prior = false; }
-  return { install, update, resetShutter, release, releasePhoto, disposePasses, photograph, get canFocus() { return lensEnabled && targetMatchesCanvas(); } };
+  return {
+    install, prepare, resetPreparation, update, resetShutter, release, releasePhoto, disposePasses, photograph,
+    get prepared() { return compiled && !pendingPrograms.length && !pendingMaps.size; },
+    get canFocus() { return lensEnabled && targetMatchesCanvas(); },
+  };
 }

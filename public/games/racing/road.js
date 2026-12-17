@@ -162,6 +162,11 @@ export function pavedHeight(scene, x, y) {
   return surface && surface !== 'grass' ? height : null;
 }
 
+export function grassHeight(scene, x, y) {
+  const { surface, height } = wheelContact(scene, x, -y);
+  return surface === 'grass' ? height : null;
+}
+
 export function surfaceHeight(circuit, projection, x, y) {
   if (circuit.scene && x !== undefined && y !== undefined) {
     const height = wheelContact(circuit.scene, x, -y).height;

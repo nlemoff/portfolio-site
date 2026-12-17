@@ -83,21 +83,35 @@ export function carbonSkin() {
 // The motor, frame, and chain stay in the same positions above the floor.
 export function floorShadow(VP, rear, front, width) {
   const columns = 192, rows = 128, data = new Uint8Array(columns * rows);
-  const falloff = (x, z, radius) => Math.exp(-(x*x + z*z) / (radius*radius));
+  // Sample each Gaussian once along each axis.
+  const shadows = [];
+  function shade(strength, radius, along, across) {
+    const falloff = distance => Math.exp(-distance * distance / (radius * radius));
+    const lengthwise = Float64Array.from({ length: columns }, (_, col) => {
+      const x = rear + (front - rear) * (col + .5) / columns;
+      return strength * falloff(along(x + VP.b, x));
+    });
+    const crosswise = Float64Array.from({ length: rows }, (_, row) => {
+      const z = ((row + .5) / rows - .5) * width;
+      return falloff(across(Math.abs(z), z));
+    });
+    shadows.push({ lengthwise, crosswise });
+  }
+  shade(.70, .114, x => x, side => Math.max(0, side-.12));
+  shade(.69, .16, x => x-.226, side => Math.max(0, side-.09));
+  shade(.54, .034, x => x+.112, side => Math.max(0, side-.18));
+  shade(.44, .044, x => Math.max(0, Math.abs(x)-.115), side => side-.18);
+  shade(.62, .031, x => Math.max(0, Math.abs(x-.041)-.123), (_, z) => z-.126);
+  if (VP.id === 'sn5') shade(.65, .037, x => x+.283, side => Math.max(0, side-.157));
+  shade(.64, .075, (_, x) => Math.max(0, -.36-x), side => Math.max(0, side-.28));
+  shade(.40, .029, (_, x) => Math.max(0, -.53-x), side => side-width/2);
   for (let row = 0; row < rows; row++) {
-    const z = ((row + .5) / rows - .5) * width, side = Math.abs(z);
-    const span = Math.max(0, side - .18);
     for (let col = 0; col < columns; col++) {
-      const along = rear + (front - rear) * (col + .5) / columns;
-      const x = along + VP.b;
-      let light = 1 - .70 * falloff(x, Math.max(0,side-.12), .114);
-      light *= 1 - .69 * falloff(x-.226, Math.max(0,side-.09), .16);
-      light *= 1 - .54 * falloff(x+.112, span, .034);
-      light *= 1 - .44 * falloff(Math.max(0,Math.abs(x)-.115), side-.18, .044);
-      light *= 1 - .62 * falloff(Math.max(0,Math.abs(x-.041)-.123), z-.126, .031);
-      if (VP.id === 'sn5') light *= 1 - .65 * falloff(x+.283, Math.max(0,side-.157), .037);
-      light *= 1 - .64 * falloff(Math.max(0,-.36-along), Math.max(0,side-.28), .075);
-      light *= 1 - .40 * falloff(Math.max(0,-.53-along), side-width/2, .029);
+      let light = 1;
+      for (let i = 0; i < shadows.length; i++) {
+        const { lengthwise, crosswise } = shadows[i];
+        light *= 1 - lengthwise[col] * crosswise[row];
+      }
       data[row * columns + col] = Math.round(255 * light);
     }
   }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateIndexedNormals } from './geometry.js';
 import { canvasTex, randomSequence } from './graphics.js';
 import { apronWidth, curbProfile, curbRamp, shoulderScale } from './road.js';
 
@@ -17,28 +18,7 @@ const finish = {
 // Build the ground in the same coordinates as the centerline. Positive distance is to the left.
 export function terrainQueries(track, trackId) {
   const { X, Y, H, N, TX, TY, NX, NY } = track;
-  const cell = 40, cells = new Map();
-  const key = (x, y) => x * 8192 + y;
-  for (let i = 0; i < N; i += 2) {
-    const id = key(Math.floor(X[i] / cell), Math.floor(Y[i] / cell));
-    if (!cells.has(id)) cells.set(id, []);
-    cells.get(id).push(i);
-  }
-
-  function nearest(x, y) {
-    const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
-    let distance = Infinity, index = -1;
-    for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
-      const bucket = cells.get(key(cx + dx, cy + dy));
-      if (!bucket) continue;
-      for (const i of bucket) {
-        const d = (x - X[i]) ** 2 + (y - Y[i]) ** 2;
-        if (d < distance) { distance = d; index = i; }
-      }
-    }
-    return { d: Math.sqrt(distance), h: index < 0 ? 0 : H[index], index };
-  }
-
+  const { nearest, wallAt, bankAt } = track.edges;
   const relief = { ridge: .66, michigan: .035, monza: .32, donington: .51, spa: 1.21 }[trackId];
   function height(x, y, near = nearest(x, y)) {
     const r = Math.hypot(x, y), angle = Math.atan2(y, x);
@@ -174,7 +154,7 @@ export function terrainQueries(track, trackId) {
     }
     return { aboveGround, hides };
   }
-  return { nearest, height, at, groundHeight, createHillTest, terrain, ...bankProfiles(track, nearest) };
+  return { nearest, height, at, groundHeight, createHillTest, terrain, wallAt, bankAt };
 }
 
 function grassPatch(x, y) {
@@ -185,17 +165,17 @@ function ground({ scene, surfaces, land, trackId }) {
   const geometry = land.terrain;
   const [r, g, b] = finish[trackId].turf;
   const { position, uv } = geometry.attributes;
-  const colors = [], tint = new THREE.Color();
+  const colors = new Float32Array(3 * position.count), tint = new THREE.Color();
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = -position.getZ(i);
     uv.setXY(i, x / 4, y / 4);
     const patch = grassPatch(x, y);
     const dry = smooth(patch, .24, .82);
     tint.setRGB(r * (.74 + .69 * dry), g * (.76 + .24 * patch), b * (.98 + .25 * dry));
-    colors.push(tint.r, tint.g, tint.b);
+    tint.toArray(colors, i * 3);
   }
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.computeVertexNormals();
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  updateIndexedNormals(geometry);
   const turf = new THREE.MeshLambertMaterial({ map: surfaces.grass, vertexColors: true });
   // The rock beds follow the same dip on both sides of a bend.
   turf.onBeforeCompile = shader => {
@@ -314,7 +294,7 @@ function strip({ arcs, rubber, curvedColumns = Infinity } = {}) {
     if (groove) g.setAttribute('groove', new THREE.Float32BufferAttribute(groove, 2));
     g.setIndex(indices);
     if (normals.length) g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    else g.computeVertexNormals();
+    else updateIndexedNormals(g);
     return g;
   }
   function cap(count, side) {
@@ -333,18 +313,19 @@ function asphaltGrain(c, w, h, random) {
   const cols = 16, rows = 32, step = 16;
   const stains = Float32Array.from({ length: (cols + 1) * rows }, () => random() * 255);
   const image = c.createImageData(cols * step, rows * step);
-  for (let y = 0; y < image.height; y++) {
+  const { data, width, height } = image;
+  for (let y = 0; y < height; y++) {
     const row = Math.floor(y / step) * (cols + 1), v = y % step / step;
-    for (let x = 0; x < image.width; x++) {
+    for (let x = 0; x < width; x++) {
       const a = row + Math.floor(x / step), b = (a + cols + 1) % stains.length;
-      const u = x % step / step, p = (y * image.width + x) * 4;
-      image.data[p] = image.data[p + 3] = 255;
-      image.data[p + 1] = random() * 255;
-      image.data[p + 2] = mix(mix(stains[a], stains[a + 1], u), mix(stains[b], stains[b + 1], u), v);
+      const u = x % step / step, p = (y * width + x) * 4;
+      data[p] = data[p + 3] = 255;
+      data[p + 1] = random() * 255;
+      data[p + 2] = mix(mix(stains[a], stains[a + 1], u), mix(stains[b], stains[b + 1], u), v);
     }
   }
   c.putImageData(image, 0, 0);
-  c.drawImage(c.canvas, 0, 0, image.width, image.height, 0, 0, w, h);
+  c.drawImage(c.canvas, 0, 0, width, height, 0, 0, w, h);
 }
 
 // The left part of the map follows the paving lanes. The right part follows the tires on the racing line.
@@ -668,41 +649,6 @@ function concreteMaterial(track, rubber, paint) {
   return material;
 }
 
-// The banks of a hairpin can have different elevations. Give the upper bank room for a retaining wall.
-function bankProfiles(t, nearest) {
-  const banks = {}, rails = {};
-  for (const side of [-1, 1]) {
-    const widths = side === 1 ? t.WL : t.WR;
-    const bank = new Float32Array(t.N), rail = new Float32Array(t.N);
-    banks[side] = bank;
-    rails[side] = rail;
-    for (let i = 0; i < t.N; i++) {
-      const wall = widths[i], nx = side * t.NX[i], ny = side * t.NY[i];
-      const outer = wall + 6;
-      const { index } = nearest(t.X[i] + nx * outer, t.Y[i] + ny * outer);
-      let limit = outer, width = wall;
-      // Check nearby samples because the nearest point changes across the slope.
-      for (let q = -4; q <= 4; q++) {
-        const j = (index + q + t.N) % t.N;
-        const dx = t.X[j] - t.X[i], dy = t.Y[j] - t.Y[i];
-        const across = dx * nx + dy * ny;
-        if (across <= 0) continue;
-        const middle = (dx * dx + dy * dy) / (2 * across);
-        const rise = t.H[i] - t.H[j];
-        if (Math.abs(rise) > .12) width = Math.min(width, middle - .55);
-        limit = Math.min(limit, middle - (rise > .12 ? .45 : 0));
-      }
-      // Keep the rail inside the one-meter collision margin. The simulation uses the original widths.
-      rail[i] = Math.max(width, wall - .4);
-      bank[i] = Math.max(limit, rail[i] + .1);
-    }
-  }
-  return {
-    wallAt: (k, side) => rails[side][(k + t.N) % t.N],
-    bankAt: (k, side) => banks[side][k],
-  };
-}
-
 function vergeMaterial(surfaces) {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: surfaces.grass });
   material.onBeforeCompile = shader => {
@@ -938,22 +884,6 @@ export function wallMaterial(map, bumpScale) {
   return material;
 }
 
-// On tight turns an offset curve can double back across the road. Join the rail across each fold.
-export function railSamples(t, side, wallAt) {
-  const folded = new Uint8Array(t.N);
-  for (let i = 0; i < t.N; i++) {
-    const j = (i + 1) % t.N;
-    const dx = t.X[j] - t.X[i], dy = t.Y[j] - t.Y[i];
-    const a = side * wallAt(i, side), b = side * wallAt(j, side);
-    const railX = dx + b * t.NX[j] - a * t.NX[i];
-    const railY = dy + b * t.NY[j] - a * t.NY[i];
-    if (railX * dx + railY * dy <= 0) folded[i] = folded[j] = 1;
-  }
-  const samples = [];
-  for (let i = 0; i < t.N; i++) if (!folded[i]) samples.push(i);
-  return samples;
-}
-
 function coneGeometry() {
   const vertices = [], normals = [], uvs = [], indices = [];
   // The foot has four rounded corners. Keep more segments on the broad part of the barrel.
@@ -1082,7 +1012,7 @@ function courseCones(scene, positions) {
 
 function barrierSections(t, side, wallAt, trackId) {
   const outside = i => -side * t.K[(i + t.N) % t.N] > 1 / 70;
-  const sections = railSamples(t, side, wallAt).map(k => {
+  const sections = t.edges.samples[side].map(k => {
     const start = Math.min(k, t.N - k) * t.ds < 72;
     let fence = start;
     for (let i = k - 4; !fence && i <= k + 4; i++) fence = outside(i);

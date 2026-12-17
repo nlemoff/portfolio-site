@@ -40,8 +40,9 @@ export function createTrackMap(canvas, track) {
   ctx.lineWidth = 6;
   ctx.strokeStyle = '#080f1b';
   return (car, ghost) => {
-    ctx.clearRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'copy';
     ctx.drawImage(course, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
     if (ghost) {
       ctx.beginPath();
       ctx.arc(mapX(ghost.x), mapY(ghost.y), 11, 0, 2 * Math.PI);

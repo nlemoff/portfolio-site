@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { wetClearcoat } from './wet-coat.js';
 import * as glove from './assets/glove.js';
+import { meshBytes, updateIndexedNormals } from './geometry.js';
 import { batchParts, canvasTex, randomSequence } from './graphics.js';
 
 const TAU = 2 * Math.PI;
@@ -54,7 +55,7 @@ function surface(rows, columns, sample, closed = false) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
+  updateIndexedNormals(geometry);
   if (closed) {
     const normals = geometry.attributes.normal, a = new THREE.Vector3(), b = new THREE.Vector3();
     for (let i = 0; i < normals.count; i += stride) {
@@ -91,11 +92,12 @@ function sectionAt(profile, y) {
 function textile(c, w, h) {
   const random = randomSequence(92);
   const image = c.createImageData(w, h);
+  const { data } = image;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const k = (y * w + x) * 4;
     const value = 205 + 35 * random() + ((x + 3 * y) % 4 === 1 ? 15 : -18);
-    image.data[k] = image.data[k + 1] = image.data[k + 2] = value;
-    image.data[k + 3] = 255;
+    data[k] = data[k + 1] = data[k + 2] = value;
+    data[k + 3] = 255;
   }
   c.putImageData(image, 0, 0);
 }
@@ -344,7 +346,7 @@ function buildEyelids(helmet, skin) {
     const shape = new THREE.BufferGeometry();
     shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
     shape.setIndex(indices);
-    shape.computeVertexNormals();
+    updateIndexedNormals(shape);
     return shape;
   });
   for (const key of ['position', 'normal']) {
@@ -613,19 +615,28 @@ function facePlate(parent, material, outline, depth, x, bevel) {
   return mesh(parent, geometry, material, x, 0, 0);
 }
 
-function fitting(wheel, material, y, z, profile, segments = 36) {
+function fittingGeometry(profile, segments = 36) {
   const geometry = new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r / 1000, h / 1000)), segments);
-  geometry.rotateZ(Math.PI / 2);
-  return mesh(wheel, geometry, material, 0, y, z);
+  return geometry.rotateZ(Math.PI / 2);
 }
 
-function button(wheel, m, y, z, cap) {
-  fitting(wheel, m.seal, y, z, [[10.4, 11], [10.4, 14], [10, 14.7], [9.5, 16.3], [6.35, 16.3]]);
-  fitting(wheel, m.alloy, y, z, [[9.65, 14.5], [9.8, 15.4], [9.8, 16.45], [9.45, 17.1],
+function fitting(wheel, material, y, z, profile, segments) {
+  return mesh(wheel, fittingGeometry(profile, segments), material, 0, y, z);
+}
+
+function wheelButtons(wheel, m) {
+  const seal = fittingGeometry([[10.4, 11], [10.4, 14], [10, 14.7], [9.5, 16.3], [6.35, 16.3]]);
+  const bezel = fittingGeometry([[9.65, 14.5], [9.8, 15.4], [9.8, 16.45], [9.45, 17.1],
     [8.9, 17.5], [8.6, 17.45], [8.3, 17.1], [8.3, 16.25]]);
-  fitting(wheel, m.black, y, z, [[8.3, 16], [8.25, 17.1], [8, 17.8], [7.1, 17.8], [6.88, 17.3], [6.88, 16]]);
-  fitting(wheel, cap, y, z, [[6.45, 15], [6.45, 20.1], [6.3, 21.2], [5.75, 21.85],
+  const ring = fittingGeometry([[8.3, 16], [8.25, 17.1], [8, 17.8], [7.1, 17.8], [6.88, 17.3], [6.88, 16]]);
+  const top = fittingGeometry([[6.45, 15], [6.45, 20.1], [6.3, 21.2], [5.75, 21.85],
     [5.2, 22.05], [4.8, 22.08], [3.2, 21.85], [0, 21.6]]);
+  return function button(y, z, cap) {
+    mesh(wheel, seal, m.seal, 0, y, z);
+    mesh(wheel, bezel, m.alloy, 0, y, z);
+    mesh(wheel, ring, m.black, 0, y, z);
+    mesh(wheel, top, cap, 0, y, z);
+  };
 }
 
 function rotary(wheel, m, side) {
@@ -642,7 +653,7 @@ function rotary(wheel, m, side) {
     const notch = 1 - .083 * (.5 + .5 * Math.cos(20 * Math.atan2(dy, dz)));
     position.setXYZ(i, position.getX(i), dy * notch, dz * notch);
   }
-  rim.geometry.computeVertexNormals();
+  updateIndexedNormals(rim.geometry);
   fitting(wheel, m.gold, y, z, [[8.65, 27.4], [8.65, 27.96], [8.25, 28.2], [7.95, 28.2], [7.8, 27.6]]);
   const marker = mesh(wheel, new THREE.BoxGeometry(.0013, .0087, .0023), m.cream, -.0286, y + .0046, z + side * .0021);
   marker.rotation.x = .43 * side;
@@ -665,7 +676,7 @@ function gripGeometry(curve) {
       position.setXYZ(k, p.x, p.y, p.z);
     }
   }
-  tube.computeVertexNormals();
+  updateIndexedNormals(tube);
   return tube;
 }
 
@@ -682,18 +693,21 @@ function buildWheel(wheel, m, VP, { wheelFace, wheelGrain }, helmet) {
   facePlate(wheel, carbon, outline, .021, .011, .002);
   const screen = [[-66, 63], [66, 63], [70, 59], [70, -22], [66, -26], [-66, -26], [-70, -22], [-70, 59]];
   facePlate(wheel, m.seal, screen, .0065, -.0115, .0016);
+  const button = wheelButtons(wheel, m);
+  const washer = fittingGeometry([[4, 12.8], [4, 13.4], [3.7, 13.75], [2.3, 13.75]], 24);
+  const screw = fittingGeometry([[3.5, 13.5], [3.5, 14.2], [3.05, 14.8], [1.55, 14.8], [1.2, 14.1]], 24);
   for (const side of sides) {
     const grip = [[.001, -.054, .107], [.001, -.053, .123], [0, -.048, .131], [-.002, -.029, .135],
       [-.002, .009, .131], [-.0015, .039, .133], [0, .048, .1325], [.002, .055, .124], [.001, .056, .099]];
     const curve = new THREE.CatmullRomCurve3(grip.map(([x, y, z]) => new THREE.Vector3(x, y, side * z)));
     mesh(wheel, gripGeometry(curve), m.suede);
-    button(wheel, m, .045, side * .086, side < 0 ? m.blue : m.red);
-    button(wheel, m, .011, side * .086, side < 0 ? m.gold : m.blue);
-    button(wheel, m, -.023, side * .081, side < 0 ? m.red : m.cream);
+    button(.045, side * .086, side < 0 ? m.blue : m.red);
+    button(.011, side * .086, side < 0 ? m.gold : m.blue);
+    button(-.023, side * .081, side < 0 ? m.red : m.cream);
     rotary(wheel, m, side);
     for (const [y, z] of [[.071, .066], [-.036, .067], [-.064, .025], [.071, .031]]) {
-      fitting(wheel, m.black, y, side * z, [[4, 12.8], [4, 13.4], [3.7, 13.75], [2.3, 13.75]], 24);
-      fitting(wheel, m.alloy, y, side * z, [[3.5, 13.5], [3.5, 14.2], [3.05, 14.8], [1.55, 14.8], [1.2, 14.1]], 24);
+      mesh(wheel, washer, m.black, 0, y, side * z);
+      mesh(wheel, screw, m.alloy, 0, y, side * z);
       rod(wheel, m.seal, [-.0135, y, side * z], [-.0147, y, side * z], .00172, 6);
     }
   }
@@ -786,12 +800,12 @@ function fitCuff(geometry) {
 
 // The two hands share the fitted mesh. Its local origin is the wrist joint.
 function buildGloves(wheel, { glove: map, gloveRelief: relief }) {
-  const unpack = data => Uint8Array.from(atob(data), char => char.charCodeAt(0)).buffer;
+  const unpack = data => meshBytes(data).buffer;
   const geometry = new THREE.BufferGeometry();
   const position = Float32Array.from(new Int16Array(unpack(glove.position)), value => value / 100000);
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.setAttribute('normal', new THREE.Int8BufferAttribute(new Int8Array(unpack(glove.normal)), 3, true));
-  geometry.setAttribute('uv', new THREE.Uint16BufferAttribute(new Uint16Array(unpack(glove.uv)), 2, true));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(unpack(glove.normal)), 3, true));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(unpack(glove.uv)), 2, true));
   geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(unpack(glove.index)), 1));
   const pivot = new THREE.Vector3(-.062, -.022, .158);
   geometry.translate(-pivot.x, -pivot.y, -pivot.z);

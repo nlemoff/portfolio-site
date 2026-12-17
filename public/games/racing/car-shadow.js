@@ -167,7 +167,7 @@ export function createCarShadow(renderer) {
     uniforms.carDepth.value = null;
   }
 
-  function draw(scene, model, sun, size, floodlights) {
+  function draw(model, sun, size, floodlights) {
     if (!size) {
       if (target) release();
       return;
@@ -194,14 +194,14 @@ export function createCarShadow(renderer) {
     center.y += .64;
     // The driver still casts a shadow when the camera looks through the visor.
     const shadow = renderer.shadowMap, auto = shadow.autoUpdate, refresh = shadow.needsUpdate;
-    const previousTarget = renderer.getRenderTarget(), original = scene.overrideMaterial;
+    const previousTarget = renderer.getRenderTarget(), original = vehicle.overrideMaterial;
     const helmet = model.helm.visible, suit = model.torso[0].visible;
     try {
       shadow.autoUpdate = shadow.needsUpdate = false;
-      scene.overrideMaterial = material;
+      vehicle.overrideMaterial = material;
       model.helm.visible = model.torso[0].visible = true;
       if (floodlights) {
-        drawFloodlights(scene, floodlights.shadowSources(center), size);
+        drawFloodlights(vehicle, floodlights.shadowSources(center), size);
       } else {
         direction.subVectors(sun.position, sun.target.position).normalize();
         camera.position.copy(center).addScaledVector(direction, 3);
@@ -211,13 +211,13 @@ export function createCarShadow(renderer) {
         target.viewport.set(0, 0, size, size);
         target.scissorTest = false;
         renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
+        renderer.render(vehicle, camera);
       }
     } finally {
       renderer.setRenderTarget(previousTarget);
       model.helm.visible = helmet;
       model.torso[0].visible = suit;
-      scene.overrideMaterial = original;
+      vehicle.overrideMaterial = original;
       shadow.autoUpdate = auto;
       shadow.needsUpdate = refresh;
     }

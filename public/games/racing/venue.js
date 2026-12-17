@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { wallMaterial } from './circuit.js';
+import { addFlag } from './flags.js';
 import { batchParts, canvasTex, randomSequence } from './graphics.js';
 import { addGarageEquipment, addPaddockEquipment } from './garage.js';
 import { buildMarshalPosts } from './marshal.js';
@@ -32,44 +33,6 @@ function flagCloth(bg, fg) {
     c.strokeRect(14, 5, w - 19, h - 10);
   });
   return new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide });
-}
-
-function flag(group, state, material, x, y, z) {
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.43, 32, 6), material);
-  cloth.name = 'Team flag';
-  cloth.position.set(x + 1.25, y, z);
-  cloth.userData.moving = true;
-  group.add(cloth);
-  state.flags.push(cloth);
-}
-
-// Waves travel away from the pole. Integrate the angle of each fold to keep the fabric length constant.
-export function updateFlags(flags, time) {
-  for (let i = 0; i < flags.length; i++) {
-    const geometry = flags[i].geometry;
-    const { position } = geometry.attributes;
-    const { width, height, widthSegments: columns, heightSegments: rows } = geometry.parameters;
-    const spacing = width / columns;
-    const phase = 5.3 * time + i * .72;
-    const gust = .52 + .12 * Math.sin(2.1 * time - i);
-    for (let row = 0; row <= rows; row++) {
-      const v = row / rows;
-      let x = -width / 2, y = (.5 - v) * height, z = 0;
-      for (let column = 1; column <= columns; column++) {
-        const u = (column - .5) / columns;
-        const wave = 8.7 * u - phase + .58 * v;
-        const yaw = gust * Math.sin(wave) + .22 * u * Math.sin(2.6 * wave - 1.8 * v);
-        const drop = u * (.095 + .085 * Math.cos(wave));
-        const span = spacing * Math.cos(drop);
-        x += span * Math.cos(yaw);
-        y -= spacing * Math.sin(drop);
-        z += span * Math.sin(yaw);
-        position.setXYZ(row * (columns + 1) + column, x, y, z);
-      }
-    }
-    position.needsUpdate = true;
-    geometry.computeVertexNormals();
-  }
 }
 
 function fascia(name, style, width = 1024) {
@@ -335,7 +298,7 @@ function grandstand(circuit, state, materials) {
     }
     if (i === 0 || i === style.sections) continue;
     box(aluminum, .055, 3.7, .055, x, 13.13, 1.45);
-    flag(group, state, i % 2 ? materials.navyFlag : materials.goldFlag, x, 14.17, 1.45);
+    addFlag(group, state.flags, i % 2 ? materials.navyFlag : materials.goldFlag, x, 14.17, 1.45);
   }
   for (const [y, z] of [[9.34, -5], [10, -1.17], [10.42, 1.65]]) box(steel, length, .095, .096, 0, y, z);
   for (const y of [1.37, 1.75, 2.11]) box(aluminum, length, .041, .042, 0, y, .69);
@@ -677,7 +640,7 @@ function paddock(circuit, state, materials) {
       }
     }
     box(aluminum, .09, 7.36, .09, side * 6.05, 3.68, -.42);
-    flag(group, state, side > 0 ? materials.navyFlag : materials.goldFlag, side * 6.05, 6.57, -.42);
+    addFlag(group, state.flags, side > 0 ? materials.navyFlag : materials.goldFlag, side * 6.05, 6.57, -.42);
   }
   addPaddockEquipment(group, circuit.track, serviceAreas);
   box(new THREE.MeshLambertMaterial({ color: white }), 11.4, 4.4, 5.7, 0, 2.21, -3.5);
@@ -961,7 +924,7 @@ function pitLane(circuit, materials) {
   shadeGarages(group, wall, interior);
 }
 
-export function buildVenue(circuit) {
+export function* buildVenue(circuit) {
   const spectators = createSpectators(circuit);
   const state = { lights: [], flags: [], carPosition: spectators.carPosition };
   const color = value => new THREE.MeshLambertMaterial({ color: value });
@@ -977,10 +940,13 @@ export function buildVenue(circuit) {
   finishBridge(circuit, state, materials);
   if (circuit.trackId === 'michigan') {
     paddock(circuit, state, materials);
+    yield;
     buildMichiganEvent(circuit, { roof: tentRoof(), spectators });
   } else {
     grandstand(circuit, state, materials);
+    yield;
     pitLane(circuit, materials);
+    yield;
     buildMarshalPosts(circuit, spectators, style);
   }
   spectators.finish();

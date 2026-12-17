@@ -533,6 +533,7 @@ test('Ridge time trial', async t => {
     assert.equal(await page.evaluate(() => window.__racing.G.mode), 'countdown');
     await page.clock.runFor(16);
     assert.ok(Math.abs(await chaseDistance() - gridDistance) < 0.01);
+    assert.ok(await page.locator('#loadStatus').isHidden());
     await page.evaluate(() => {
       const { car, T, G, PAD, RL, VP } = window.__racing;
       PAD.kind = 'wheel';

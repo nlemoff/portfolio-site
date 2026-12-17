@@ -1,4 +1,5 @@
 import { BufferAttribute } from 'three';
+import { meshBytes } from './geometry.js';
 import { baked } from './assets/occlusion.js';
 
 function rigidParts(body, driver) {
@@ -34,10 +35,10 @@ function layout(parts) {
 
 // Each byte stores six bits of occlusion and a run of one to four identical samples.
 function unpack(encoded, count) {
-  const data = atob(encoded), values = new Uint8Array(count);
+  const data = meshBytes(encoded), values = new Uint8Array(count);
   let offset = 0;
   for (let i = 0; i < data.length; i++) {
-    const code = data.charCodeAt(i), end = offset + 1 + (code >> 6);
+    const code = data[i], end = offset + 1 + (code >> 6);
     values.fill(Math.round((code & 63) * 255 / 63), offset, end);
     offset = end;
   }

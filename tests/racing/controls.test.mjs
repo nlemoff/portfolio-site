@@ -45,6 +45,26 @@ test('The arcade shows the selected record and awards the orb after a lap', asyn
   await page.locator('#sc-racing').filter({ hasText: '1:01.202' }).waitFor();
 });
 
+test('Selecting the active Time Trial tab keeps the loaded game and its keyboard focus', async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route('http://game.test/', route => route.fulfill({ path: 'src/generated/house.html' }));
+  let loads = 0;
+  await page.route('http://game.test/games/**', route => route.fulfill({
+    contentType: 'text/html', body: '<main>' + ++loads + '</main>',
+  }));
+  await page.goto('http://game.test/');
+  await page.addScriptTag({ path: 'src/scripts/house.js' });
+  const frame = page.locator('#gframe');
+  await frame.scrollIntoViewIfNeeded();
+  await frame.contentFrame().locator('main').waitFor();
+  await page.locator('[data-game=racing]').click();
+  assert.equal(await frame.evaluate(el => document.activeElement === el), true);
+  await page.locator('[data-game=aim]').click();
+  await page.waitForFunction(() => document.getElementById('gframe').contentWindow.location.pathname.includes('/aim/'));
+  assert.equal(loads, 2);
+});
+
 test('The full-screen race pauses the house and leaves the game clock active', async t => {
   const page = await browser.newPage({ reducedMotion: 'no-preference' });
   t.after(() => page.close());
@@ -161,6 +181,107 @@ test('A lighting change replaces the sky and shadow settings on the same circuit
   assert.deepEqual(await inspect('circuit'), { ridge: undefined, map: 'alpine', disk: 1, radius: 1 });
   await page.locator('[data-track="monza"]').click();
   assert.equal((await inspect('sunset')).ridge, undefined);
+});
+
+test('A track change can interrupt full-screen preparation before the first car exists', async t => {
+  // Three.js renders the reflection map when it compiles the first car.
+  const page = await loadGame(t);
+  await page.evaluate(async () => {
+    const { renderer } = window.__racing;
+    const { RepeatWrapping } = await import('three');
+    const init = renderer.initTexture;
+    window.panoramas = {};
+    renderer.initTexture = texture => {
+      if (['alpine', 'cascades', 'meadow'].includes(texture.name)) {
+        window.panoramas[texture.name] = texture.wrapS === RepeatWrapping;
+      }
+      init.call(renderer, texture);
+    };
+    await document.documentElement.requestFullscreen();
+  });
+  await page.waitForFunction(() => 'alpine' in window.panoramas && 'cascades' in window.panoramas);
+  await page.clock.runFor(390);
+  const state = () => page.evaluate(() => {
+    const { G, TRACK_ID, scene, car3, renderer } = window.__racing;
+    return { track: TRACK_ID, mode: G.mode, terrain: !!scene.getObjectByName('Terrain'),
+      car: !!car3, width: renderer.domElement.width };
+  });
+  assert.deepEqual(await state(), { track: 'ridge', mode: 'title', terrain: true, car: false, width: 1 });
+  await page.locator('[data-track="michigan"]').click();
+  await page.locator('[data-car="sn5"]').click();
+  await page.waitForFunction(() => 'meadow' in window.panoramas);
+  await page.clock.runFor(650);
+  assert.deepEqual(await state(), { track: 'michigan', mode: 'title', terrain: true, car: true, width: 1 });
+  assert.deepEqual(await page.evaluate(() => window.panoramas), { alpine: true, cascades: true, meadow: true });
+  await page.evaluate(() => { window.__racing.renderer.render = () => {}; });
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(1500);
+  const race = await page.evaluate(() => {
+    const { G, VP, renderer, scene } = window.__racing;
+    return { car: VP.id, grid: G.cdT > 0, paddock: !!scene.getObjectByName('Michigan paddock'),
+      error: renderer.getContext().getError() };
+  });
+  assert.deepEqual(race, { car: 'sn5', grid: true, paddock: true, error: 0 });
+});
+
+test('A cold start yields to the browser and stops if the driver leaves full screen', async t => {
+  const page = await loadGame(t);
+  await page.evaluate(() => {
+    // Three.js needs the reflection pass to compile the car. Skip the race frames.
+    const { renderer } = window.__racing;
+    const render = renderer.render.bind(renderer);
+    renderer.render = (object, camera) => {
+      if (!object.isScene) render(object, camera);
+    };
+  });
+  const state = () => page.evaluate(() => {
+    const { G, car3, renderer } = window.__racing;
+    return { mode: G.mode, car: !!car3, width: renderer.domElement.width,
+      busy: document.getElementById('title').hasAttribute('aria-busy') };
+  });
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(40);
+  assert.deepEqual(await state(), { mode: 'title', car: false, width: 1, busy: true });
+  await page.evaluate(() => document.exitFullscreen());
+  await page.clock.runFor(750);
+  assert.deepEqual(await state(), { mode: 'title', car: false, width: 1, busy: false });
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  await page.locator('#watchSim').click();
+  await page.keyboard.press('Enter');
+  await page.clock.runFor(1700);
+  assert.equal((await state()).mode, 'replay');
+  assert.ok(await page.locator('#loadStatus').isHidden());
+});
+
+test('The full-screen menu prepares maps for each selected car before the first draw', async t => {
+  const page = await loadGame(t);
+  await page.evaluate(async () => {
+    const { renderer } = window.__racing;
+    const init = renderer.initTexture;
+    const maps = window.preparedMaps = new Set();
+    renderer.initTexture = texture => {
+      if (texture.isCanvasTexture) maps.add(texture);
+      init.call(renderer, texture);
+    };
+    await document.documentElement.requestFullscreen();
+  });
+  await page.waitForFunction(() => window.__racing.scene && window.__racing.G.inView);
+  for (const id of ['sn3', 'sn5']) {
+    await page.locator('[data-car="' + id + '"]').click();
+    await page.clock.runFor(1600);
+    const state = await page.evaluate(() => {
+      const { G, VP, renderer, car3 } = window.__racing;
+      const maps = [];
+      car3.g.traverse(({ material }) => {
+        if (material?.map?.isCanvasTexture) maps.push(material.map);
+      });
+      return { id: VP.id, menu: G.mode, width: renderer.domElement.width,
+        ready: maps.length > 0 && maps.every(map => window.preparedMaps.has(map)),
+        error: renderer.getContext().getError() };
+    });
+    assert.deepEqual(state, { id, menu: 'title', width: 1, ready: true, error: 0 });
+  }
 });
 
 test('The full sky replaces a placeholder after the first GPU upload', async t => {
@@ -1115,7 +1236,7 @@ test('The chase camera follows a direction change at the same time across frame 
     const { createRaceCamera, replayCameras } = await import('./camera.js');
     const sample = (camMode, steps, mode) => {
       const camera = window.__racing.camera.clone();
-      const update = createRaceCamera(camera, { N: 0 }, () => 0, () => ({ s: 0 }), () => 0);
+      const update = createRaceCamera(camera, { N: 0, edges: { nearbyRails: () => [] } }, () => ({ s: 0 }), () => 0);
       const state = { mode, camMode, replayCam: replayCameras.indexOf('Near'), t: 0, camPos: camera.position.clone() };
       const car = { vx: 21, vy: 0, r: 1, x: 0, y: 0, psi: 0, ax: 0, ay: 0 };
       const pan = () => camera.rotation.y + Math.PI / 2;
@@ -1500,9 +1621,24 @@ test('A paused replay keeps the flags and vegetation still through a camera chan
   const page = await openGame(t);
   await page.locator('#watchSim').click();
   await page.clock.runFor(200);
-  const wind = () => page.evaluate(() => {
-    const { scene, G } = window.__racing;
-    const { geometry } = scene.getObjectByName('Team flag');
+  const wind = () => page.evaluate(async () => {
+    const { PerspectiveCamera, WebGLRenderTarget } = await import('three');
+    const { scene, G, renderer } = window.__racing;
+    const flag = scene.getObjectByName('Team flag');
+    // The test omits GPU draws. Select the flag through a second view at the current replay time.
+    const eye = new PerspectiveCamera(60, 1, .1, 20);
+    flag.getWorldPosition(eye.position);
+    eye.position.z += 7;
+    eye.updateMatrixWorld();
+    const previous = renderer.getRenderTarget(), target = new WebGLRenderTarget(64, 64);
+    try {
+      renderer.setRenderTarget(target);
+      scene.onBeforeRender(renderer, scene, eye);
+    } finally {
+      renderer.setRenderTarget(previous);
+      target.dispose();
+    }
+    const { geometry } = flag;
     const { position } = geometry.attributes;
     const row = geometry.parameters.widthSegments;
     let length = 0;
@@ -1889,6 +2025,50 @@ test('A restored WebGL context can release the textures and buffers from the pre
     return { calls: renderer.info.render.calls, error: renderer.getContext().getError(), weight: instance.morphTargetInfluences[0] };
   });
   assert.deepEqual(result, { calls: 1, error: 0, weight: .75 });
+});
+
+test('The starting grid can draw on every available frame between light changes', async t => {
+  const page = await openGame(t);
+  await page.evaluate(() => {
+    const { renderer, camera } = window.__racing;
+    window.gridDraws = 0;
+    renderer.render = (scene, view) => { if (view === camera) window.gridDraws++; };
+  });
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(48);
+  await page.evaluate(() => { window.gridDraws = 0; });
+  await page.clock.runFor(160);
+  assert.deepEqual(await page.evaluate(() => [window.__racing.G.mode, window.gridDraws]), ['countdown', 10]);
+});
+
+test('The fixed grid reuses the car shadow until the car starts to move', async t => {
+  const page = await openGame(t);
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-handling="damp"]').click();
+  await page.locator('[data-lighting="floodlights"]').click();
+  await page.locator('#setupDone').click();
+  await page.evaluate(() => {
+    const { renderer } = window.__racing;
+    window.shadows = 0;
+    renderer.render = scene => {
+      if (renderer.getRenderTarget()?.texture.name !== 'Car shadow') return;
+      if (scene !== window.__racing.car3.g || !scene.overrideMaterial?.isMeshDepthMaterial) {
+        throw new Error('The shadow pass must draw only the car with the depth material.');
+      }
+      window.shadows++;
+    };
+  });
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(500);
+  const count = () => page.evaluate(() => window.shadows);
+  const initial = await count();
+  assert.ok(initial > 0);
+  await page.clock.runFor(900);
+  assert.equal(await count(), initial);
+  await page.keyboard.down('w');
+  await page.clock.runFor(5000);
+  assert.ok(await count() > initial);
+  assert.ok(await page.evaluate(() => window.__racing.car.vx > 0));
 });
 
 test('A busy GPU does not stop the pedals, simulation, or speed display', async t => {

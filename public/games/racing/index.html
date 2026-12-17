@@ -11,6 +11,13 @@
 <link rel="stylesheet" href="./review.css">
 <link rel="stylesheet" href="./photo.css">
 <script type="importmap">{"imports":{"three":"/games/vendor/three.module.min.js"}}</script>
+<link rel="modulepreload" href="/games/vendor/three.module.min.js">
+<link rel="modulepreload" href="./assets/plants.js">
+<link rel="modulepreload" href="./assets/visitors.js">
+<link rel="preload" as="fetch" crossorigin href="./assets/visitors.webp">
+<link rel="preload" as="fetch" crossorigin href="./assets/asphalt.webp">
+<link rel="preload" as="fetch" crossorigin href="./assets/asphalt-normal.webp">
+<link rel="preload" as="fetch" crossorigin href="./assets/grass.webp">
 </head>
 <body>
 <canvas id="gl" width="1" height="1"></canvas>
@@ -415,6 +422,8 @@ import * as THREE from 'three';
 import { TRACKS as REAL_TRACKS } from './tracks.js';
 import { disposeGroup, lightCircuit, loadSurfaces } from './graphics.js';
 import { LOOKS, makeCar, disposeCar, poseVehicle, updateRide, trackVehicle } from './vehicle.js';
+import { createTrackEdges } from './barriers.js';
+import { envelopes, lineOffsets } from './tables.js';
 import { createLivePose } from './ride.js';
 import { poseDriver, updateDash } from './cockpit.js';
 import { terrainQueries, buildCircuit } from './circuit.js';
@@ -423,7 +432,8 @@ import { createScenery } from './scenery.js';
 import { buildRange } from './range.js';
 import { plantForest } from './forest.js';
 import { plantGrass } from './grass.js';
-import { buildVenue, updateFlags } from './venue.js';
+import { buildVenue } from './venue.js';
+import { updateFlags } from './flags.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildMarkers } from './markers.js';
 import { createGuide } from './guide.js';
@@ -667,6 +677,7 @@ function loadLayout(id) {
   HALF_W = TD.halfW;
   KERB_W = Math.min(1.25, 0.25 * HALF_W);
   T = buildTrack();
+  T.edges = createTrackEdges(T);
   elevation = roadProfile(T);
 }
 function centerline(TD) {
@@ -803,7 +814,8 @@ const optics = createCameraEffects(renderer, camera, image => {
   if (G.photo) reflections.photograph(scene, car3.g, ghost3.g, effects);
   else if (prefs.ultra) reflections.capture(scene, car3.g, ghost3.g, effects);
 });
-const surfaces = loadSurfaces(renderer, () => {
+const surfaces = loadSurfaces(renderer, texture => {
+  if (G.mode === 'title' && texture === surfaces.probe && sceneReady()) schedulePreparation();
   if (G.photo) reflections.reset();
   wake();
 }, TRACK_ID, prefs.lighting);
@@ -819,6 +831,7 @@ function addOrbs({ height: groundH, nearest: nearTrack }) {
 let car3 = null, ghost3 = null;
 
 function rebuildCar() {
+  optics.resetPreparation();
   if (car3) {
     carShadow.release();
     scene.remove(car3.g, ghost3.g);
@@ -834,7 +847,7 @@ function rebuildCar() {
   wake();
 }
 
-// The menu uses static images. Defer the model until the driver starts a run.
+// The embedded menu uses static images. Full screen can prepare the selected model.
 let modelChanged = true;
 function selectCar(id) {
   if (!CARS[id] || VP.id === id) return;
@@ -1264,6 +1277,7 @@ function advanceCar(dt, inp, free) {
   }
   c.x += dx * dt; c.y += dy * dt; if (!simulation) c.psi += c.r * dt;
   if (free) return;
+  T.edges.resolve(c, VP, dx * dt, dy * dt);
   // track relation
   const p = project(c.x, c.y, c.idx, 12); c.idx = p.idx; c.s = p.s; c.d = p.d; c.nx = p.nx; c.ny = p.ny;
   let allOff = true;
@@ -1280,18 +1294,6 @@ function advanceCar(dt, inp, free) {
     c.apron[i] = Number(surface === 'apron');
   }
   c.allOff = allOff;
-  // barrier
-  const lim = wallAt(p.idx, c.d > 0 ? 1 : -1) - 1.0;
-  if (Math.abs(c.d) > lim) {
-    const sg = Math.sign(c.d), pen = Math.abs(c.d) - lim; c.x -= p.nx * sg * pen; c.y -= p.ny * sg * pen; c.d = sg * lim;
-    const wvx = c.vx * cp - c.vy * sp, wvy = c.vx * sp + c.vy * cp; const vn = wvx * p.nx * sg + wvy * p.ny * sg;
-    if (vn > 0) {
-      const tx = wvx - vn * p.nx * sg, ty = wvy - vn * p.ny * sg, f = Math.max(0.35, 1 - vn * 0.05);
-      const nwx = tx * f - vn * 0.3 * p.nx * sg, nwy = ty * f - vn * 0.3 * p.ny * sg;
-      c.vx = nwx * cp + nwy * sp; c.vy = -nwx * sp + nwy * cp; c.r *= 0.5;
-      if (vn > 1.5) c.impact = Math.max(c.impact, vn);
-    }
-  }
 }
 
 /* ---------------------------------------------------------------- racing line + lap sim
@@ -1303,7 +1305,7 @@ function advanceCar(dt, inp, free) {
    Speed: quasi-steady-state lap sim in the style of FEBSim / OpenLAP: corner speed from the car's grip
    with downforce, a forward pass limited by motor force and rear traction, a backward pass limited by
    braking grip, and the friction ellipse throughout, all measured from the driving physics itself. */
-function buildRacingLine() {
+function optimizeLine() {
   const N = T.N, lim = Math.max(0.3, HALF_W - 1.1), n = new Float64Array(N);
   const px = k => T.X[k] + T.NX[k] * n[k], py = k => T.Y[k] + T.NY[k] * n[k];
   const curv = (ax, ay, bx, by, cx, cy) => { const cr = (bx - ax) * (cy - by) - (by - ay) * (cx - bx); return 2 * cr / Math.max(1e-9, Math.hypot(bx - ax, by - ay) * Math.hypot(cx - bx, cy - by) * Math.hypot(cx - ax, cy - ay)); };
@@ -1318,6 +1320,12 @@ function buildRacingLine() {
       n[k] = clamp(n0 + (target - c0) * e / (c1 - c0) * 0.5, -lim, lim);
     }
   }
+  return n;
+}
+
+function buildRacingLine() {
+  const N = T.N;
+  const n = lineOffsets[TRACK_ID]?.length === N ? lineOffsets[TRACK_ID] : optimizeLine();
   const X = new Float64Array(N), Y = new Float64Array(N), len = new Float64Array(N), kap = new Float64Array(N);
   for (let k = 0; k < N; k++) { X[k] = T.X[k] + T.NX[k] * n[k]; Y[k] = T.Y[k] + T.NY[k] * n[k]; }
   // curvature = heading change over +-3 samples / distance travelled. A 3-point circumradius is too noisy here:
@@ -1333,22 +1341,26 @@ function buildRacingLine() {
 let RL = buildRacingLine();
 const circuit = { surfaces, trackH, project, windTime: { value: 0 } };
 let circuitLight, floodlights, wetRoad, coneMotion, updateContact, updateInstruments, updateRaceCamera, setGuide, Tm;
-function circuitReady() {
+let circuitParts;
+function matchesSelection() {
   return circuit.track === T && circuit.sky === surfaces.sky && circuit.water === surfaces.water;
 }
-function prepareCircuit() {
-  if (circuitReady()) return;
+// Yield between groups so the menu can process input. A change of track can interrupt any group.
+function* assembleCircuit() {
   if (circuit.track) {
     wetRoad?.release();
     // The car shaders refer to the lamp positions of one circuit.
     if (floodlights || prefs.lighting === 'floodlights') modelChanged = true;
     floodlights?.dispose();
-    scene.remove(effects, car3.g, ghost3.g);
+    scene.remove(effects);
+    if (car3) scene.remove(car3.g, ghost3.g);
     // The gantry displays only one material per lamp. Release both states.
-    disposeGroup(scene, { sharedTextures: Object.values(surfaces), extraMaterials: [Tm.onM, Tm.offM] });
+    disposeGroup(scene, { sharedTextures: Object.values(surfaces), extraMaterials: Tm ? [Tm.onM, Tm.offM] : [] });
     scene.clear();
     scene = new THREE.Scene();
-    scene.add(effects, car3.g, ghost3.g);
+    scene.add(effects);
+    if (car3) scene.add(car3.g, ghost3.g);
+    Tm = setGuide = wetRoad = floodlights = circuitLight = null;
   }
   const land = terrainQueries(T, TRACK_ID);
   Object.assign(circuit, { scene, track: T, trackId: TRACK_ID, name: TD.name, halfWidth: HALF_W, kerbWidth: KERB_W, line: RL, land, wallAt: land.wallAt });
@@ -1356,23 +1368,29 @@ function prepareCircuit() {
   circuit.sky = surfaces.sky;
   circuit.water = surfaces.water;
   addOrbs(land);
+  yield;
   updateContact = buildCircuit(circuit);
   coneMotion = createConeMotion(circuit, VP);
   T.surfaceAt = (x, y) => tireSurface(scene, x, y);
+  yield;
   buildLandmarks(circuit);
   floodlights = prefs.lighting === 'floodlights' ? installFloodlights(circuit) : null;
   circuitLight = lightCircuit(scene, TRACK_ID, surfaces, prefs.lighting, carShadow, floodlights);
-  buildRange(circuit, circuitLight.sun, wake);
+  circuit.range = buildRange(circuit, circuitLight.sun);
   circuit.scenery = createScenery(scene, camera, land.createHillTest(), () => !!G.photo);
+  yield;
   plantForest(circuit);
+  yield;
   circuit.grass = plantGrass(circuit);
-  Tm = buildVenue(circuit);
+  yield;
+  Tm = yield* buildVenue(circuit);
+  yield;
   buildMarkers(circuit);
   updateInstruments = createInstruments(T, VP);
-  updateRaceCamera = createRaceCamera(camera, T, land.wallAt, project, trackH);
+  updateRaceCamera = createRaceCamera(camera, T, project, trackH);
   setGuide = createGuide(scene, T, RL, HALF_W);
   wetRoad = surfaces.water ? dampRoad(circuit, effects) : null;
-  circuit.scenery.install(circuitLight.sun, circuit.grass);
+  circuit.scenery.install(circuitLight.sun, circuit.grass, frustum => updateFlags(Tm.flags, circuit.windTime.value, frustum));
   paintLine();
 }
 
@@ -1458,7 +1476,7 @@ function envFor(id) {
   const key = id + (prefs.assist ? ':a:' : ':r:') + prefs.handling;
   if (ENV.has(key)) return ENV.get(key);
   const keep = VP.id; if (keep !== id) applyCar(id);
-  const e = measureEnvelope(); ENV.set(key, e);
+  const e = envelopes[key] ?? measureEnvelope(); ENV.set(key, e);
   if (keep !== id) applyCar(keep);
   return e;
 }
@@ -1648,7 +1666,7 @@ function refreshSim() {
 }
 
 // ribbon on the track: refresh the cues after each change to the speed profile.
-function paintLine() { if (circuit.track === T) setGuide(prefs.line); }
+function paintLine() { if (circuit.track === T) setGuide?.(prefs.line); }
 
 /* ---------------------------------------------------------------- audio (off by default) */
 const AU = { ctx: null, on: false, right: new THREE.Vector3() };
@@ -1840,6 +1858,7 @@ addEventListener('keydown', e => {
   konami.push(c); konami = konami.slice(-10); if (konami.join() === KON.join()) { striped = !striped; stripeLivery(striped); beep(660, 0.1, 'square', 0.1); beep(990, 0.18, 'square', 0.1, 0.1); }
   if (e.repeat) return;
   if (Object.hasOwn(driveKeys, c)) pressDriveKey(c, e.timeStamp);
+  if (pendingStart) return;
   const enter = c === 'Enter' || c === 'NumpadEnter';
   if (c === 'KeyF') toggleFS(true);
   if (c === 'KeyM') setSound(!AU.on);
@@ -1896,6 +1915,7 @@ function releaseKeys() {
 addEventListener('blur', () => { releaseKeys(); setPause(true); });
 let hiddenTimer;
 function updateVisibility() {
+  schedulePreparation();
   clearTimeout(hiddenTimer);
   if (isGameVisible()) return wake();
   releaseKeys();
@@ -1968,6 +1988,7 @@ function moveFocus(panel, direction) {
   buttons[next].focus();
 }
 function padAction(a) {
+  if (pendingStart) return;
   if (G.photo) {
     if (a === 'back' || a === 'start') photo.close();
     if (a === 'left' || a === 'right') photo.orbit(a === 'left' ? .19 : -.19, 0);
@@ -2365,6 +2386,7 @@ function toggleFS(mine) {
 function onFS() {
   const on = !!fsEl(); const b = $('bFull');
   if (on && parentDoc?.fullscreenElement === window.frameElement) window.focus();
+  schedulePreparation();
   b.innerHTML = icon(on ? FS_OUT : FS_IN); b.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen'); b.title = (on ? 'Exit full screen' : 'Full screen') + ' (F)';
   // Esc leaves full screen before the page sees the key, so treat that exit as a pause
   if (wasFS && !on && !fsMine) setPause(true);
@@ -2568,6 +2590,7 @@ function refreshTitle() {
 }
 
 function refreshOpts() {
+  if (G.mode === 'title') schedulePreparation();
   for (const button of document.querySelectorAll('[data-handling]')) {
     button.setAttribute('aria-pressed', button.dataset.handling === prefs.handling);
   }
@@ -2625,27 +2648,88 @@ function releaseRenderTargets() {
   skippedTime = 0;
   reflections.release();
 }
-function prepareRun() {
-  document.body.classList.remove('clean-view');
-  reflections.reset();
+function selectWeather() {
   const raining = prefs.handling === 'damp' && prefs.rain;
   if (surfaces.rain !== raining) {
     surfaces.rain = raining;
     modelChanged = true;
   }
-  if (modelChanged || !circuitReady()) {
-    $('loadStatus').textContent = 'Preparing ' + TD.name + ' · ' + VP.name;
-    $('title').setAttribute('aria-busy', 'true');
-  }
-  sizeDrawingBuffer();
-  prepareCircuit();
-  if (modelChanged) {
+}
+function prepareScenePart() {
+  if (!matchesSelection()) circuitParts = assembleCircuit();
+  if (circuitParts) {
+    if (circuitParts.next().done) circuitParts = null;
+  } else if (modelChanged) {
     rebuildCar();
     modelChanged = false;
   }
+}
+function sceneReady() {
+  return !modelChanged && !circuitParts && matchesSelection();
+}
+let prepareTimer, prepareFrame, pendingStart;
+function schedulePreparation() {
+  clearTimeout(prepareTimer);
+  cancelAnimationFrame(prepareFrame);
+  const active = isGameVisible() && (G.mode !== 'title' || !!fsEl());
+  surfaces.setVisible(active);
+  if (!active && pendingStart) {
+    pendingStart = null;
+    $('title').removeAttribute('aria-busy');
+    releaseKeys();
+  }
+  if (!active || G.mode !== 'title') return;
+  selectWeather();
+  if (pendingStart) {
+    prepareFrame = requestAnimationFrame(prepareMenuFrame);
+    return;
+  }
+  // Let the driver browse the cars and tracks before we build one.
+  if (!sceneReady() || !optics.prepared) prepareTimer = setTimeout(prepareMenuFrame, 350);
+}
+function prepareMenuFrame() {
+  if (G.mode !== 'title' || !fsEl() || !isGameVisible()) return;
+  if (!sceneReady()) {
+    prepareScenePart();
+    prepareFrame = requestAnimationFrame(prepareMenuFrame);
+  } else if (pendingStart) {
+    const start = pendingStart;
+    pendingStart = null;
+    enterRun(start);
+  } else if (surfaces.probe.image.width > 1) {
+    prepareShaders();
+    if (!optics.prepared) prepareFrame = requestAnimationFrame(prepareMenuFrame);
+  }
+}
+function prepareShaders() {
+  if (!scene.environment) circuitLight.update(camera, car3.g.position);
+  optics.prepare(scene);
+}
+function prepareRun(start) {
+  if (pendingStart) return;
+  document.body.classList.remove('clean-view');
+  reflections.reset();
+  releaseKeys();
+  selectWeather();
+  // A restart can reuse a pending race frame. Only a start from the menu needs the load screen.
+  if (G.mode === 'title') {
+    $('loadStatus').textContent = 'Preparing ' + TD.name + ' · ' + VP.name;
+    $('title').setAttribute('aria-busy', 'true');
+    if (fsEl() && !sceneReady()) {
+      pendingStart = start;
+      schedulePreparation();
+      return;
+    }
+  }
+  while (!sceneReady()) prepareScenePart();
+  enterRun(start);
+}
+function enterRun(start) {
+  surfaces.setVisible(isGameVisible());
+  sizeDrawingBuffer();
+  const raining = surfaces.rain;
   car3.ride.reset();
   driverMotion.reset();
-  releaseKeys();
   skid.clear(); spray.clear();
   wetRoad?.clear();
   for (const group of scene.children) {
@@ -2659,6 +2743,7 @@ function prepareRun() {
   $('toast').style.opacity = $('warn').style.opacity = 0;
   dg('bestTxt', fmt(store.bestLap));
   show('delta', false);
+  start();
 }
 function replayCar(trace) {
   const road = isSimulation() ? elevation : null;
@@ -2772,7 +2857,9 @@ function reviewLaps(index, distance = 0) {
   });
 }
 function watchLap(trace, label) {
-  prepareRun();
+  prepareRun(() => beginReplay(trace, label));
+}
+function beginReplay(trace, label) {
   replay = replayCar(trace);
   coneMotion?.reset(trace, replay.duration);
   replay.manualView = replayCameras[0];
@@ -2799,7 +2886,9 @@ function watchLap(trace, label) {
 }
 function startRun() {
   syncRecord();
-  prepareRun();
+  prepareRun(beginCountdown);
+}
+function beginCountdown() {
   coneMotion?.reset();
   vdReset(); RAWK.d = 0;
   FFB.prevTime = null;
@@ -2954,6 +3043,7 @@ addEventListener('resize', resize);
 canvas.addEventListener('webglcontextlost', event => {
   event.preventDefault();
   showGraphicsError('Graphics interrupted', 'Wait for the display to return. If this message stays on the screen, reload the page.');
+  schedulePreparation();
   releaseKeys();
   playAfterPhoto = false;
   setPause(true);
@@ -2968,6 +3058,7 @@ canvas.addEventListener('webglcontextlost', event => {
 });
 canvas.addEventListener('webglcontextrestored', () => {
   graphicsMessage.close();
+  schedulePreparation();
   resize();
 });
 // The observer inside the arcade frame measures visibility in the top page.
@@ -3087,8 +3178,14 @@ function simulate(dt) {
 
 /* The loop only runs while something moves. Paused, results, hidden or scrolled-away: it draws one
    frame for the new state and then stops requesting frames until wake() is called. */
-let rafId = 0, lastDraw = 0;
+let rafId = 0;
 function firstFrame(now) {
+  // Keep the full-screen menu responsive while the decoder finishes. Bound the wait on slow devices.
+  if (fsEl() && isGameVisible() && surfaces.decoding && now - lastT < 1250) {
+    if (!optics.prepared && surfaces.probe.image.width > 1) prepareShaders();
+    rafId = requestAnimationFrame(firstFrame);
+    return;
+  }
   $('title').removeAttribute('aria-busy');
   lastT = now;
   tick(now);
@@ -3119,7 +3216,6 @@ function tick(now) {
   const dt = Math.min(ms / 1000, MAX_FRAME_SECONDS) * (replay ? replay.rate : 1);
   lastT = now;
   let refresh = G.dirty || !G.camInit;
-  const previousLights = G.cdLights;
   G.dirty = false;
   ffbUpdate(now);
   if (replay) {
@@ -3192,10 +3288,9 @@ function tick(now) {
     }
   }
 
-  // Keep input and timing active while the flags and foliage move between light changes.
+  // The simulation holds the car on the grid. Original handling can move it on a grade.
   const waiting = G.mode === 'countdown';
-  if (waiting && !refresh && previousLights === G.cdLights && !G.toastT && now - lastDraw < 80) return;
-  lastDraw = now;
+  const parked = waiting && isSimulation() && !refresh;
   renderer.shadowMap.autoUpdate = !waiting;
   if (refresh) renderer.shadowMap.needsUpdate = true;
 
@@ -3244,13 +3339,13 @@ function tick(now) {
     ghost3.ghostMaterial.opacity = clamp((dist - 2) / 10, .06, .34) * near;
   }
   Tm.carPosition.copy(car3.g.position);
-  updateFlags(Tm.flags, frameTime);
 
   const shadowSize = prefs.ultra ? Math.min(4096, renderer.capabilities.maxTextureSize) : shadow;
   circuitLight.update(camera, car3.g.position, shadowSize);
+  if (circuit.range) circuit.range.visible = surfaces.relief.image.width > 1;
   if (rain) scene.fog.density *= 1.14;
   rain?.update(camera, { time: frameTime, speed: v, height: canvas.height, quality, view, lightSpray: circuitLight.lightSpray });
-  updateInstruments(subject, gpos, v * 3.6);
+  if (!parked) updateInstruments(subject, gpos, v * 3.6);
   if (G.toastT > 0) {
     G.toastT -= running ? dt : 0;
     $('toast').style.opacity = clamp(G.toastT * 3, 0, 1);
@@ -3260,7 +3355,7 @@ function tick(now) {
     $('warn').style.opacity = clamp(G.warnT * 3, 0, 1);
   }
   // Keep the physics, camera, and instruments current while the GPU completes earlier frames.
-  if (!moving || waiting) gpuQueue.reset();
+  if (!moving) gpuQueue.reset();
   else if (gpuQueue.full()) {
     // A camera cut can occur between two completed frames.
     if (refresh || cut) optics.resetShutter();
@@ -3268,7 +3363,8 @@ function tick(now) {
     return;
   }
   const shadowDetail = prefs.ultra ? 2048 : quality === 0 ? 1024 : 0;
-  carShadow.draw(scene, car3, circuitLight.sun, shadowDetail, floodlights);
+  // A skipped frame can contain the first pose after a restart or a graphics reset.
+  if (!parked || skippedTime) carShadow.draw(car3, circuitLight.sun, shadowDetail, floodlights);
   const focus = view === 'Orbit' || view === 'Trackside' ? camera.position.distanceTo(car3.g.position) : 0;
   // Keep braking points and the edge of the road clear while the driver steers.
   const exposureInterval = replay && !refresh && !cut ? dt + skippedTime : 0;
@@ -3277,13 +3373,13 @@ function tick(now) {
   updateContact(car3.g, VP, car3.wheels[1]);
   const beforeDraw = renderer.info.render.frame;
   renderer.render(scene, camera);
-  if (moving && !waiting) {
+  if (moving) {
     if (renderer.info.render.frame !== beforeDraw) gpuQueue.submit();
     frameWorkMs = performance.now() - frameStart;
   }
   if (G.photo) {
     const tracking = G.photo.seconds && optics.canFocus ? trackVehicle(car3, subject, () => {
-      carShadow.draw(scene, car3, circuitLight.sun, shadowDetail, floodlights);
+      carShadow.draw(car3, circuitLight.sun, shadowDetail, floodlights);
       updateContact(car3.g, VP, car3.wheels[1]);
     }) : null;
     photo.develop(scene, tracking);

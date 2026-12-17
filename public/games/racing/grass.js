@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { prepareWind, randomSequence } from './graphics.js';
-import { surfaceHeight, tireSurface } from './road.js';
+import { grassHeight } from './road.js';
 import { uploadPlacements } from './scenery.js';
 
 const { lerp, pingpong } = THREE.MathUtils;
@@ -185,9 +185,9 @@ export function plantGrass(circuit) {
   const point = new THREE.Vector3();
   function unsupported(root) {
     point.copy(root).applyMatrix4(blade.matrix);
-    const x = point.x, y = -point.z;
-    if (tireSurface(scene, x, y) !== 'grass') return true;
-    const depth = surfaceHeight(circuit, null, x, y) - point.y;
+    const height = grassHeight(scene, point.x, -point.z);
+    if (height === null) return true;
+    const depth = height - point.y;
     return depth < 0 || depth > 2 * rootDepth;
   }
   const patches = [], samples = Math.ceil(15 / ds), perSide = 31;
