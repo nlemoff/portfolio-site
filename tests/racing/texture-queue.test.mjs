@@ -1,8 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
-import { Texture } from '../../public/games/vendor/three.module.min.js';
+import { DefaultLoadingManager, FileLoader, ImageLoader, Texture } from '../../public/games/vendor/three.module.min.js';
+import { loadSurfaces } from '../../public/games/racing/graphics.js';
 import { textureQueue } from '../../public/games/racing/texture-queue.js';
+
+test('The offline page sends embedded images to the decoder and uses image tags for local paths', t => {
+  const original = { location: globalThis.location, document: globalThis.document, createImageBitmap: globalThis.createImageBitmap };
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.location = { protocol: 'file:' };
+  globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {} }) }) };
+  globalThis.createImageBitmap = () => assert.fail('The menu is hidden.');
+  const blobs = [], images = [];
+  t.mock.method(DefaultLoadingManager, 'resolveURL', url => url.endsWith('/grass.webp') ? 'data:image/webp;base64,AA==' : url);
+  t.mock.method(FileLoader.prototype, 'load', url => blobs.push(url));
+  t.mock.method(ImageLoader.prototype, 'load', url => images.push(url));
+  const renderer = { capabilities: { getMaxAnisotropy: () => 1 } };
+  loadSurfaces(renderer, () => {}, 'ridge', 'circuit');
+  assert.ok(images.includes('./assets/asphalt.webp'));
+  assert.deepEqual(blobs, ['./assets/grass.webp']);
+});
 
 function decoder(t) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');

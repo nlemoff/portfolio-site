@@ -72,7 +72,9 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
       if (source) uploads.queue(texture, source);
       redraw(texture);
     }
-    if (!globalThis.createImageBitmap || location.protocol === 'file:') {
+    // The offline package embeds images as data URLs. A separate local file can block fetch.
+    const localFile = location.protocol === 'file:' && !files.manager.resolveURL(url).startsWith('data:');
+    if (!globalThis.createImageBitmap || localFile) {
       images.load(url, ready, undefined, fail);
       return;
     }
