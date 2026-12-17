@@ -711,6 +711,28 @@ function vergeMaterial(surfaces) {
   return material;
 }
 
+// The upper bank at a hairpin must follow the rail across any skipped samples.
+function bankSections(track, side, land) {
+  const { N, X, Y, H, NX, NY } = track;
+  const samples = track.edges.samples[side];
+  let bank;
+  for (let i = 0; i < samples.length; i++) {
+    const a = samples[i], b = samples[(i + 1) % samples.length];
+    const count = (b - a + N) % N;
+    if (count <= 1 || Math.abs(H[b] - H[a]) <= .12) continue;
+    bank ??= { X: X.slice(), Y: Y.slice(), H: H.slice(), NX, NY, folded: new Uint8Array(N) };
+    const start = land.at(a, side * land.wallAt(a, side)), end = land.at(b, side * land.wallAt(b, side));
+    for (let j = 1; j < count; j++) {
+      const k = (a + j) % N, u = j / count, d = side * land.wallAt(k, side);
+      bank.X[k] = mix(start.x, end.x, u) - d * NX[k];
+      bank.Y[k] = mix(start.y, end.y, u) - d * NY[k];
+      bank.H[k] = mix(start.h, end.h, u);
+      bank.folded[k] = 1;
+    }
+  }
+  return bank ?? track;
+}
+
 function edges(circuit) {
   const { scene, track: t, trackId, halfWidth, kerbWidth, wallAt, surfaces, contact, land } = circuit;
   // Keep the outer edge of the shoulder flush with the original verge.
@@ -724,6 +746,7 @@ function edges(circuit) {
   const stone = new THREE.Color('#999789'), apron = new THREE.Color(finish[trackId].apron);
   const grass = new THREE.Color(), tint = new THREE.Color();
   for (const side of [-1, 1]) {
+    const outerBank = bankSections(t, side, land);
     const scales = circuit.scales[side];
     let previous;
     for (let k = 0; k <= t.N; k++) {
@@ -742,15 +765,18 @@ function edges(circuit) {
       const grade = Math.min(.075, .5 * t.ds * Math.abs(t.HD[i]));
       const recess = t.kerb[i] ? grade * smooth(side * t.K[i], .095, .158) : 0;
       const grassEdge = edge + .48 * scales[i];
-      const vergeRows = [[edge, .009, .59], [grassEdge, -recess, .98], [Math.max(grassEdge + .04, wall - .6), -.025 - recess, 1],
+      // The wider bank across a fold needs less clearance under the apron.
+      const drop = outerBank.folded?.[i] ? .7 * recess : recess;
+      const vergeRows = [[edge, .009, .59], [grassEdge, -recess, .98], [Math.max(grassEdge + .04, wall - .6), -.025 - drop, 1],
         [wall + .04, -.035, .42], [lip, -.07, .88], [bank, bottom, .74]];
       for (const [d, h, light] of vergeRows) {
-        const x = t.X[i] + side * d * t.NX[i], y = t.Y[i] + side * d * t.NY[i];
+        const row = d > wall ? outerBank : t;
+        const x = row.X[i] + side * d * row.NX[i], y = row.Y[i] + side * d * row.NY[i];
         const patch = grassPatch(x, y) + .14 * Math.sin(x * .37 - y * .22);
         const dry = smooth(patch, .28, .86);
         grass.setRGB(r * (.75 + .54 * dry), g * (.84 - .06 * dry), b * (1.08 + .21 * dry));
         grass.multiplyScalar(shade * light);
-        verge.point(t, i, side * d, h, x / 4, y / 4, grass);
+        verge.point(row, i, side * d, h, x / 4, y / 4, grass);
         soil.push(d - paved, wear, d - halfWidth);
       }
       // Map the material in vertical meters where a bank needs a retaining wall.
@@ -758,10 +784,10 @@ function edges(circuit) {
       if (k && (steep || previous.steep)) {
         verge.connect(vergeRows.length, -side, 4);
         for (const row of [previous, section]) {
-          const y = t.H[row.i], textureHeight = 3 * concretePanels;
-          retaining.point(t, row.i, side * row.lip, -.07, row.u, (y - .07) / textureHeight, tint.setScalar(.52));
-          retaining.point(t, row.i, side * (row.lip + .045), -.25, row.u, (y - .25) / textureHeight, tint.setScalar(.34));
-          retaining.point(t, row.i, side * row.bank, row.bottom, row.u, (y + row.bottom) / textureHeight, tint.setScalar(.14));
+          const y = outerBank.H[row.i], textureHeight = 3 * concretePanels;
+          retaining.point(outerBank, row.i, side * row.lip, -.07, row.u, (y - .07) / textureHeight, tint.setScalar(.52));
+          retaining.point(outerBank, row.i, side * (row.lip + .045), -.25, row.u, (y - .25) / textureHeight, tint.setScalar(.34));
+          retaining.point(outerBank, row.i, side * row.bank, row.bottom, row.u, (y + row.bottom) / textureHeight, tint.setScalar(.14));
         }
         retaining.connect(3, -side);
         hasWall = true;

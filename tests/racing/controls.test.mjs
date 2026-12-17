@@ -545,6 +545,27 @@ test('The car holds on the Spa grid until the lights go out within a frame', asy
   }
 });
 
+test('The verge at the Spa hairpin meets the rail below the upper bank', async t => {
+  const page = await openGame(t);
+  await page.locator('[data-track="spa"]').click();
+  await page.locator('#watchSim').click();
+  await page.clock.runFor(80);
+  const result = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { scene, T } = window.__racing;
+    const wall = scene.getObjectByName('Retaining wall');
+    wall.material.side = THREE.DoubleSide;
+    // At section 757 the SN3 front wing crossed a fold in the upper road's retaining wall.
+    const center = new THREE.Vector3(-299.3965, 13.2069, -39.6494);
+    const ray = new THREE.Raycaster(center, new THREE.Vector3(.981, 0, -.195).normalize(), 0, 1.7);
+    return {
+      ground: T.surfaceAt(-297.55, 40.225),
+      obstruction: ray.intersectObject(wall).length > 0,
+    };
+  });
+  assert.deepEqual(result, { ground: 'grass', obstruction: false });
+});
+
 test('The brake holds the car on a hill and the car rolls freely in either gear', async t => {
   const page = await openGame(t);
   await page.locator('[data-track="spa"]').click();
