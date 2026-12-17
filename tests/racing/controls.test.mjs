@@ -1096,7 +1096,7 @@ test('A throttle tap between frames lasts for the measured number of physics ste
   assert.deepEqual(samples, [1, 1, 1, 0, 0]);
 });
 
-test('The SN5 driver sees the same brake cue on the road and the instruments at Spa', async t => {
+async function openSpaSN5(t) {
   const page = await openGame(t);
   await page.locator('[data-track="spa"]').click();
   await page.locator('[data-car="sn5"]').click();
@@ -1106,6 +1106,68 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   await page.locator('#setupDone').click();
   await page.locator('#goBtn').click();
   await page.clock.runFor(160);
+  return page;
+}
+
+test('The unassisted SN5 can follow the keyboard cues through La Source', async t => {
+  const page = await openSpaSN5(t);
+  const result = await page.evaluate(async () => {
+    const { readGuidance } = await import('./guidance.js');
+    const { G, prefs, car, RL, VP, placeCar, syncWheels, inputs, physStep } = window.__racing;
+    G.mode = 'racing';
+    placeCar(0);
+    Object.assign(car, {
+      x: RL.X[0], y: RL.Y[0], d: RL.n[0], vx: 32,
+      psi: Math.atan2(RL.Y[1] - RL.Y.at(-1), RL.X[1] - RL.X.at(-1)),
+    });
+    syncWheels();
+
+    // Aim along the racing line. A driver can change keys every 50 ms.
+    function steer({ position, speed }) {
+      const { arc } = RL.guide;
+      const target = (position + Math.max(5, .45 * speed)) % arc.at(-1);
+      const j = arc.findIndex(distance => distance > target), i = j - 1;
+      const t = (target - arc[i]) / RL.len[i];
+      const dx = RL.X[i] + t * (RL.X[j] - RL.X[i]) - car.x;
+      const dy = RL.Y[i] + t * (RL.Y[j] - RL.Y[i]) - car.y;
+      const bend = 2 * (dy * Math.cos(car.psi) - dx * Math.sin(car.psi)) / (dx * dx + dy * dy);
+      const angle = Math.atan(VP.L * bend) + .0016 * bend * speed * speed;
+      if (angle * car.delta >= 0 && Math.abs(car.delta) > Math.abs(angle)) return '';
+      return angle > .004 ? 'A' : angle < -.004 ? 'D' : '';
+    }
+    // Delay the pedal response to the cue by 200 ms.
+    const queue = ['W', 'W', 'W', 'W'];
+    let cue, held = '', sideslip = 0, grass = 0, slowest = Infinity;
+    for (let n = 0; n < 300 && car.s < 175; n++) {
+      cue = readGuidance(RL, car, n * .05, cue);
+      queue.push(cue.action === 'power' ? 'W' : cue.action === 'brake' ? 'S' : '');
+      const keys = steer(cue) + queue.shift();
+      for (const key of 'WASD') {
+        if (keys.includes(key) === held.includes(key)) continue;
+        dispatchEvent(new KeyboardEvent(keys.includes(key) ? 'keydown' : 'keyup', { code: 'Key' + key }));
+      }
+      held = keys;
+      for (let step = 0; step < 12; step++) {
+        physStep(1 / 240, inputs(1 / 240));
+        sideslip = Math.max(sideslip, Math.abs(Math.atan2(car.vy, car.vx)));
+        grass = Math.max(grass, ...car.off);
+        slowest = Math.min(slowest, car.vx * 3.6);
+      }
+    }
+    return { assist: prefs.assist, aid: prefs.aid, distance: car.s, exit: car.vx * 3.6,
+      sideslip, grass, slowest, impact: car.impact };
+  });
+  assert.equal(result.assist, false);
+  assert.equal(result.aid, false);
+  assert.ok(result.distance >= 175 && result.distance < 178, JSON.stringify(result));
+  assert.ok(result.exit > 70 && result.slowest > 15 && result.slowest < 40, JSON.stringify(result));
+  assert.ok(result.sideslip < 10 * Math.PI / 180, JSON.stringify(result));
+  assert.equal(result.grass, 0);
+  assert.equal(result.impact, 0);
+});
+
+test('The SN5 driver sees the same brake cue on the road and the instruments at Spa', async t => {
+  const page = await openSpaSN5(t);
   await page.evaluate(() => {
     const { G, car, RL, placeCar, syncWheels } = window.__racing;
     const k = RL.guide.brake.findIndex(v => v < 110 / 3.6);
