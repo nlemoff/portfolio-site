@@ -251,15 +251,15 @@ function load(){ if (!loaded){ loaded = true; frame.src = want + '?v=' + (docume
 $$('.gtab').forEach(function(b){
   b.addEventListener('click', function(){
     var next = '/games/' + b.dataset.game + '/index.html';
-    if (loaded && next === want && b.dataset.game === 'racing') {
-      frame.focus();
-      return;
+    var racing = b.dataset.game === 'racing';
+    if (!loaded || next !== want || !racing) {
+      $$('.gtab').forEach(function(x){ x.setAttribute('aria-pressed', String(x === b)); });
+      want = next;
+      frame.title = b.textContent;
+      loaded = false;
+      load();
     }
-    $$('.gtab').forEach(function(x){ x.setAttribute('aria-pressed', String(x === b)); });
-    want = next;
-    frame.title = b.textContent;
-    loaded = false;
-    load();
+    if (racing) frame.focus({ preventScroll: true });
   });
 });
 if ('IntersectionObserver' in window){

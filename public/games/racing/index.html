@@ -2673,10 +2673,11 @@ let prepareTimer, prepareFrame, pendingStart;
 function menuActive() {
   return !!fsEl() || (!!parentDoc && document.hasFocus());
 }
-if (parentDoc) {
-  addEventListener('focus', schedulePreparation);
-  addEventListener('blur', schedulePreparation);
+function standaloneMenu() {
+  return window === window.parent && document.hasFocus();
 }
+addEventListener('focus', schedulePreparation);
+addEventListener('blur', schedulePreparation);
 function cancelStart() {
   pendingStart = null;
   $('title').removeAttribute('aria-busy');
@@ -2685,10 +2686,15 @@ function cancelStart() {
 function schedulePreparation() {
   clearTimeout(prepareTimer);
   cancelAnimationFrame(prepareFrame);
-  const active = isGameVisible() && (G.mode !== 'title' || menuActive());
-  surfaces.setVisible(active);
-  if (!active && pendingStart) cancelStart();
-  if (!active || G.mode !== 'title') return;
+  const visible = isGameVisible(), selected = menuActive();
+  surfaces.setVisible(visible && (G.mode !== 'title' || selected));
+  if (pendingStart && (!visible || !selected)) cancelStart();
+  if (!visible || G.mode !== 'title') return;
+  // A direct visit has no arcade tab. Wait for a pause in the menu before the first upload.
+  if (!selected) {
+    if (standaloneMenu()) prepareTimer = setTimeout(prepareMenuFrame, 1000);
+    return;
+  }
   selectWeather();
   if (pendingStart) {
     prepareFrame = requestAnimationFrame(prepareMenuFrame);
@@ -2698,7 +2704,12 @@ function schedulePreparation() {
   if (!sceneReady() || !optics.prepared) prepareTimer = setTimeout(prepareMenuFrame, 350);
 }
 function prepareMenuFrame() {
-  if (G.mode !== 'title' || !menuActive() || !isGameVisible()) return;
+  if (G.mode !== 'title' || !isGameVisible()) return;
+  if (!menuActive()) {
+    if (!standaloneMenu()) return;
+    selectWeather();
+    surfaces.setVisible(true);
+  }
   if (!sceneReady()) {
     prepareScenePart();
     prepareFrame = requestAnimationFrame(prepareMenuFrame);

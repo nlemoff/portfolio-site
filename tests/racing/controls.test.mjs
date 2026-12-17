@@ -63,6 +63,10 @@ test('Selecting the active Time Trial tab keeps the loaded game and its keyboard
   await page.locator('[data-game=aim]').click();
   await page.waitForFunction(() => document.getElementById('gframe').contentWindow.location.pathname.includes('/aim/'));
   assert.equal(loads, 2);
+  await page.locator('[data-game=racing]').click();
+  await frame.contentFrame().getByText('3', { exact: true }).waitFor();
+  assert.equal(await frame.contentFrame().locator('main').evaluate(el => el.ownerDocument.hasFocus()), true);
+  assert.equal(loads, 3);
 });
 
 test('The full-screen race pauses the house and leaves the game clock active', async t => {
@@ -252,6 +256,27 @@ test('A cold start yields to the browser and stops if the driver leaves full scr
   await page.clock.runFor(1700);
   assert.equal((await state()).mode, 'replay');
   assert.ok(await page.locator('#loadStatus').isHidden());
+});
+
+test('The standalone menu prepares the selected circuit after a pause without a display buffer', async t => {
+  const page = await loadGame(t);
+  await page.evaluate(() => {
+    const { renderer } = window.__racing;
+    renderer.compile = () => new Set();
+    renderer.initTexture = map => map.onUpdate?.(map);
+    window.createImageBitmap = async () => ({ close() {} });
+  });
+  const state = () => page.evaluate(() => {
+    const { G, scene, car3, renderer } = window.__racing;
+    return [G.mode, !!scene.getObjectByName('Terrain'), !!car3, renderer.domElement.width];
+  });
+  await page.clock.runFor(700);
+  await page.locator('[data-track="michigan"]').click();
+  await page.clock.runFor(700);
+  assert.deepEqual(await state(), ['title', false, false, 1]);
+  await page.clock.runFor(800);
+  assert.deepEqual(await state(), ['title', true, true, 1]);
+  assert.ok(await page.evaluate(() => !!window.__racing.scene.getObjectByName('Michigan paddock')));
 });
 
 test('The embedded arcade prepares the track only after the driver selects the game', async t => {
