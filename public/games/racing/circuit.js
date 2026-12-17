@@ -885,7 +885,8 @@ function wallBlocks(height, { length, radius, scanSize, depth = .45 }) {
   function add(start, end, side, color, first, last) {
     const count = Math.max(1, Math.round(start.length / length));
     const size = start.length / count;
-    const bevel = Math.min(radius * .75, size * .15);
+    // Keep the recess at a join within the clearance of the front wing.
+    const bevel = Math.min(radius * .67, size * .15);
     const offsets = [0, .29 * bevel, bevel, size - bevel, size - .29 * bevel, size];
     const inset = [bevel, .29 * bevel, 0, 0, .29 * bevel, bevel];
     for (let i = 0; i < count; i++, block++) {
@@ -1121,7 +1122,7 @@ function barrierSupports(sections, railHeight, posts) {
       const anchor = !closed && (n === 0 || n === bays);
       support(point(.33, -.12), point(.33, 3.14), anchor ? .14 : .095);
       support(point(.33, 3.1), point(-.18, 3.75), anchor ? .10 : .072);
-      if (!a.wall) support(point(0, .64), point(.33, .64), .14);
+      if (!a.wall) support(point(.055, .64), point(.33, .64), .055);
       if (!closed && n === 1) support(previous.top, point(.33, 1.02), .062);
       if (!closed && n === bays) support(previous.foot, point(.33, 3.02), .062);
       previous = { top: point(.33, 3.02), foot: point(.33, 1.02) };

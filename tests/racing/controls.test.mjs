@@ -1642,6 +1642,56 @@ test('The main view checks hills in the first quarter of a long sight line', asy
   assert.deepEqual(result, [true, false]);
 });
 
+test('The sign posts and the fence brackets stay behind the collision rails', async t => {
+  const page = await openGame(t);
+  for (const track of ['ridge', 'michigan', 'monza', 'donington', 'spa']) {
+    await page.locator(`[data-track="${track}"]`).click();
+    await page.locator('#watchSim').click();
+    await page.clock.runFor(80);
+    const hits = await page.evaluate(async () => {
+      const THREE = await import('three');
+      const { scene, T } = window.__racing;
+      const rails = [-1, 1].map(side => T.edges.samples[side].map(i => {
+        const offset = side * T.edges.wallAt(i, side);
+        return { x: T.X[i] + offset * T.NX[i], y: T.Y[i] + offset * T.NY[i] };
+      }));
+      // A ray from a point between the two closed rails has an odd number of crossings.
+      function inside(x, y) {
+        let odd = false;
+        for (const rail of rails) {
+          let a = rail.at(-1);
+          for (const b of rail) {
+            if ((a.y > y) !== (b.y > y) && x < a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) odd = !odd;
+            a = b;
+          }
+        }
+        return odd;
+      }
+      const failures = [];
+      const point = new THREE.Vector3(), frame = new THREE.Matrix4();
+      function check(mesh, matrix) {
+        const { position } = mesh.geometry.attributes;
+        for (let i = 0; i < position.count; i++) {
+          point.fromBufferAttribute(position, i).applyMatrix4(matrix);
+          // The top of the fence angles back over the road above the driver.
+          if (point.y > T.edges.nearest(point.x, -point.z).h + 1.2) continue;
+          if (inside(point.x, -point.z)) failures.push(point.toArray());
+        }
+      }
+      const signs = scene.getObjectByName('Circuit markers'), posts = scene.getObjectByName('Fence posts');
+      signs.updateMatrixWorld(true);
+      for (const sign of signs.children) check(sign, sign.matrixWorld);
+      for (let i = 0; i < posts.count; i++) {
+        posts.getMatrixAt(i, frame);
+        check(posts, frame);
+      }
+      return failures.slice(0, 3);
+    });
+    assert.deepEqual(hits, [], track);
+    await page.locator('#exitReplay').click();
+  }
+});
+
 test('The stand and the Michigan paddock use full bodies with depth in every view', async t => {
   const page = await openGame(t);
   for (const track of ['ridge', 'michigan']) {

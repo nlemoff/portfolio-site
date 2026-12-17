@@ -23,7 +23,7 @@ const courses = {
   monza: {
     approaches: [[190, 100], [550, 100], [654, 50], [764, 25], [1084, 100], [1438, 100]],
     chevrons: [202, 560, 688, 782, 1101, 1472, 1514],
-    sectorSides: [-1, 1],
+    sectorSides: [1, 1],
   },
   donington: {
     approaches: [[148, 50], [368, 100], [542, 50, 1], [814, 100], [1146, 50], [1434, 100], [1598, 50]],
@@ -96,17 +96,23 @@ export function buildMarkers({ scene, track, trackId, wallAt, land }) {
   const outside = k => track.K[k] > 0 ? -1 : 1;
   const scale = trackId === 'michigan' ? .72 : 1;
 
+  // The rail can change its distance from the centerline through a bend.
+  function railYaw(k, side) {
+    const a = land.at(k - 1, side * wallAt(k - 1, side));
+    const b = land.at(k + 1, side * wallAt(k + 1, side));
+    return Math.atan2(b.y - a.y, b.x - a.x) + (side < 0 ? Math.PI : 0);
+  }
+
   function board(k, side, label) {
     const turn = label === 'turn';
     // The sector splits at Monza and Donington are in bends. Their signs follow the
     // rail. On straights, signs stand behind the rail and face the approach.
     const alongRail = turn || (typeof label === 'string' && (trackId === 'monza' || trackId === 'donington'));
     const width = (turn ? 3.45 : 2.15) * scale, height = 1.25 * scale;
-    const inset = turn ? .115 : .01;
-    const offset = wallAt(k, side) + (alongRail ? -inset : width / 2 + .2);
+    const offset = wallAt(k, side) + (alongRail ? .02 : width / 2 + .2);
     const a = land.at(k, side * offset);
     const eye = land.at(k - sample(32), 0);
-    const yaw = alongRail ? a.yaw + (side < 0 ? Math.PI : 0) : Math.atan2(eye.x - a.x, a.y - eye.y);
+    const yaw = alongRail ? railYaw(k, side) : Math.atan2(eye.x - a.x, a.y - eye.y);
     const center = (alongRail ? 1.72 : 2.07) * scale;
     const face = new THREE.Mesh(signFace(label, side), faces);
     face.position.set(a.x, a.h + center, -a.y);
