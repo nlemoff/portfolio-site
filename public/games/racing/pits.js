@@ -73,6 +73,17 @@ function laneSections(track, data, gates, site) {
   // part of the lane, so a nearest-point search alone can jump across a turn.
   const progress = [[0, survey.branch], [innerStart, site.divider[0]], [survey.finish, 0],
     [innerEnd, site.divider[1]], [length, survey.merge]];
+  // Tie the two paths together where the lane crosses the painted road edge.
+  // At Spa this happens in the middle of a chicane.
+  for (const [start, step] of [[0, 1], [last, -1]]) {
+    for (let k = start; k >= 0 && k <= last; k += step) {
+      const road = roadBeside(track, gates, X[k], Y[k]);
+      if (road.distance < data.halfW) continue;
+      progress.push([k * ds, road.s]);
+      break;
+    }
+  }
+  progress.sort((a, b) => a[0] - b[0]);
   for (let i = 0; i <= last; i++) {
     const prev = Math.max(0, i - 1), next = Math.min(i + 1, last);
     const dx = X[next] - X[prev], dy = Y[next] - Y[prev], size = Math.hypot(dx, dy);
@@ -89,7 +100,7 @@ function laneSections(track, data, gates, site) {
     const outside = mix(outerRail, Math.max(2.9, door - 4.6 - site.side * (y - track.Y[0])), apron);
     rows.push({
       x, y, s, h: survey.pit[i][2], nx: -dy / size, ny: dx / size,
-      main: separate ? between(progress, s) : road.s, separate, apron,
+      main: between(progress, s), separate, apron,
       inside: 2.35, outside,
     });
   }
@@ -128,10 +139,16 @@ function laneProjection(rows, side) {
     let best = Infinity, k, t;
     for (const i of indices) {
       const a = rows[i], b = rows[i + 1], dx = b.x - a.x, dy = b.y - a.y;
-      const u = fraction((x - a.x) * dx + (y - a.y) * dy, 0, dx * dx + dy * dy);
+      // The normals at each end bound a strip of pavement. The closest
+      // point on a chord can stay at one end as the car rounds a bend.
+      const from = (x - a.x) * a.ny - (y - a.y) * a.nx;
+      const to = (b.x - x) * b.ny - (b.y - y) * b.nx;
+      if ((from < 0 && i > 0) || (to < 0 && i + 2 < rows.length)) continue;
+      const u = fraction(from, 0, from + to);
       const d = (x - a.x - u * dx) ** 2 + (y - a.y - u * dy) ** 2;
       if (d < best) { best = d; k = i; t = u; }
     }
+    if (best === Infinity) return null;
     const a = rows[k], b = rows[k + 1];
     const u = mix(a.nx, b.nx, t), v = mix(a.ny, b.ny, t);
     const scale = 1 / Math.sqrt(u * u + v * v);

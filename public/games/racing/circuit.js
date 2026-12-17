@@ -1307,10 +1307,14 @@ function barrierSections(t, side, wallAt, trackId) {
   for (let i = 0; i < sections.length; i++) {
     const a = sections[(i + sections.length - 1) % sections.length];
     const b = sections[i], c = sections[(i + 1) % sections.length];
+    // End the wire before a pit gate. On a tight return, two anchor posts
+    // need 33 cm of setback and 7 cm of clearance each.
+    if (t.pit && (a.open || c.open || b.length < 2 * (.33 + .07))) b.fence = false;
     const dx = (b.base.x - a.base.x) / a.length, dz = (b.base.z - a.base.z) / a.length;
     const ex = (c.base.x - b.base.x) / b.length, ez = (c.base.z - b.base.z) / b.length;
     if (dx * ex + dz * ez > .15 || side * (dx * ez - dz * ex) >= 0) continue;
     a.wall = b.wall = true;
+    if (t.pit) a.fence = b.fence = false;
     b.normal.set(side * (dz + ez), 0, -side * (dx + ex)).normalize();
   }
   return { sections, repeats: Math.round(distance / 4) / distance };

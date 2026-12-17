@@ -69,6 +69,37 @@ test('Each pit lane joins the circuit at road height and has its own timing line
   }
 });
 
+test('Lap distance increases through each pit gate on both sides of the lane', () => {
+  const model = createModel();
+  model.prefs.layout = 'mapped';
+  for (const id of Object.keys(mappedTracks)) {
+    model.loadLayout(id);
+    const { L, pit } = model.track;
+    for (const offset of [-1.3, 0, 1.3]) {
+      let previous;
+      for (let i = 1; i < pit.rows.length; i++) {
+        const a = pit.rows[i - 1], b = pit.rows[i];
+        // Sample every 5 cm, including the change from the road to the lane.
+        for (let step = 1; step <= 20; step++) {
+          const at = key => a[key] + (b[key] - a[key]) * step / 20;
+          const x = at('x') + offset * at('nx'), y = at('y') + offset * at('ny');
+          const current = model.project(x, y, previous?.idx ?? -1, 12);
+          if (previous) {
+            const ds = (current.s - previous.s + 1.5 * L) % L - .5 * L;
+            assert.ok(ds > 0 && ds < .15, `${id} at ${at('s')} m, offset ${offset} m, step ${ds} m`);
+            const rotation = Math.atan2(
+              current.nx * previous.ny - current.ny * previous.nx,
+              current.nx * previous.nx + current.ny * previous.ny,
+            );
+            assert.ok(Math.abs(rotation) < Math.PI / 180, id + ' pit tangent');
+          }
+          previous = current;
+        }
+      }
+    }
+  }
+});
+
 test('Both pit gates are open and neither lane crosses a collision rail', () => {
   for (const id of Object.keys(mappedTracks)) {
     const { X, Y, N, pit, edges } = course(id);

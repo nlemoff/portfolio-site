@@ -47,7 +47,7 @@ export function createModel({ lineOffsets = {}, envelopes = {} } = {}) {
     return {
       TRACK_IDS, CAR_IDS, recordPrefix, prefs, ENV, loadLayout, buildRacingLine, applyCar, envFor,
       buildLap() { RL = buildRacingLine(); lapSim(RL); return RL; },
-      get track() { return T; }, VP, car, physStep, placeCar, syncWheels, virtualDriver, vdReset, PEAK,
+      get track() { return T; }, VP, car, project, physStep, placeCar, syncWheels, virtualDriver, vdReset, PEAK,
     };
   `, Object.keys(imports), { filename: 'racing/index.html' });
   return model(...Object.values(imports));

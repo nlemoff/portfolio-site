@@ -2051,22 +2051,30 @@ test('The sign posts and the fence brackets stay behind the collision rails', as
     const hits = await page.evaluate(async () => {
       const THREE = await import('three');
       const { scene, T } = window.__racing;
-      const rails = [-1, 1].map(side => T.edges.samples[side].map(i => {
-        const offset = side * T.edges.wallAt(i, side);
-        return { x: T.X[i] + offset * T.NX[i], y: T.Y[i] + offset * T.NY[i] };
-      }));
-      // A ray from a point between the two closed rails has an odd number of crossings.
+      // Include the two open pit gates and the rails that connect them.
+      const rails = new Set();
+      function include(x, y) {
+        for (const segment of T.edges.nearbyRails({ x, y })) rails.add(segment);
+      }
+      for (const side of [-1, 1]) {
+        for (const i of T.edges.samples[side]) {
+          const offset = side * T.edges.wallAt(i, side);
+          include(T.X[i] + offset * T.NX[i], T.Y[i] + offset * T.NY[i]);
+        }
+      }
+      for (const { points } of T.pit?.boundaries ?? []) {
+        for (const { x, y } of points) include(x, y);
+      }
+      // A ray from a point between closed rails has an odd number of crossings.
       function inside(x, y) {
         let odd = false;
-        for (const rail of rails) {
-          let a = rail.at(-1);
-          for (const b of rail) {
-            if ((a.y > y) !== (b.y > y) && x < a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) odd = !odd;
-            a = b;
-          }
+        for (const { a, b } of rails) {
+          if ((a.y > y) !== (b.y > y) && x < a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) odd = !odd;
         }
         return odd;
       }
+      for (let i = 0; i < T.N; i++) if (!inside(T.X[i], T.Y[i])) throw Error('Open rail at ' + i);
+      for (const row of T.pit?.rows ?? []) if (!inside(row.x, row.y)) throw Error('Open pit rail at ' + row.s);
       const failures = [];
       const point = new THREE.Vector3(), frame = new THREE.Matrix4();
       function check(mesh, matrix) {

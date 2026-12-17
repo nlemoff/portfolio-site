@@ -799,6 +799,23 @@ function buildTrack() {
 loadLayout(prefs.track);
 const wallAt = (k, side) => side > 0 ? T.WL[(k + T.N) % T.N] : T.WR[(k + T.N) % T.N];
 function trackH(s) { const f = ((s % T.L) + T.L) % T.L / T.ds, i = Math.floor(f), t = f - i; return lerp(T.H[i % T.N], T.H[(i + 1) % T.N], t); }
+function pitJunction(pit, offset, i, j, t) {
+  // Across the unmarked pavement, change from the track to the pit lane
+  // before the car reaches the divider. Both paths use the same timing line.
+  const blend = smooth(HALF_W, HALF_W + 3.5, offset);
+  if (blend === 1) return;
+  const main = (i + t) * T.ds;
+  const distance = main > T.L / 2 ? main - T.L : main;
+  const sample = values => lerp(values[i], values[j], t);
+  pit.main = lerp(distance, pit.main, blend);
+  pit.h = lerp(sample(T.H), pit.h, blend);
+  pit.grade = lerp(sample(T.HD), pit.grade, blend);
+  pit.curvature = lerp(sample(elevation.curvature), pit.curvature, blend);
+  const nx = lerp(sample(T.NX), pit.nx, blend), ny = lerp(sample(T.NY), pit.ny, blend);
+  const length = Math.hypot(nx, ny);
+  pit.nx = nx / length;
+  pit.ny = ny / length;
+}
 // nearest projection with local window search
 function project(x, y, hint, win) {
   let best = 1e18, bi = 0;
@@ -806,7 +823,14 @@ function project(x, y, hint, win) {
   else for (let q = -win; q <= win; q++) { const k = (hint + q + T.N) % T.N; const d = (T.X[k] - x) ** 2 + (T.Y[k] - y) ** 2; if (d < best) { best = d; bi = k; } }
   const a = bi, b = (bi + 1) % T.N, c = (bi - 1 + T.N) % T.N;
   let i0 = a, i1 = b; const fwd = (x - T.X[a]) * T.TX[a] + (y - T.Y[a]) * T.TY[a]; if (fwd < 0) { i0 = c; i1 = a; }
-  const ex = T.X[i1] - T.X[i0], ey = T.Y[i1] - T.Y[i0]; const t = clamp(((x - T.X[i0]) * ex + (y - T.Y[i0]) * ey) / (ex * ex + ey * ey), 0, 1);
+  const ex = T.X[i1] - T.X[i0], ey = T.Y[i1] - T.Y[i0];
+  let t = clamp(((x - T.X[i0]) * ex + (y - T.Y[i0]) * ey) / (ex * ex + ey * ey), 0, 1);
+  if (T.pit) {
+    // Use the same cross sections as the road mesh at a curved junction.
+    const from = (x - T.X[i0]) * T.TX[i0] + (y - T.Y[i0]) * T.TY[i0];
+    const to = (T.X[i1] - x) * T.TX[i1] + (T.Y[i1] - y) * T.TY[i1];
+    if (from + to > 1e-6) t = clamp(from / (from + to), 0, 1);
+  }
   const px = T.X[i0] + ex * t, py = T.Y[i0] + ey * t;
   const nx = lerp(T.NX[i0], T.NX[i1], t), ny = lerp(T.NY[i0], T.NY[i1], t);
   // The pit exit at Spa bypasses the hairpin. Use its own tangent and
@@ -814,6 +838,7 @@ function project(x, y, hint, win) {
   if (T.pit && (x - px) ** 2 + (y - py) ** 2 > HALF_W ** 2) {
     const pit = T.pit.project(x, y);
     if (pit) {
+      pitJunction(pit, Math.hypot(x - px, y - py), i0, i1, t);
       const s = (pit.main + T.L) % T.L;
       const k = s / T.ds, i = Math.floor(k);
       return { idx: Math.round(k) % T.N, s, d: pit.d, nx: pit.nx, ny: pit.ny, i0: i, t: k - i, pit };
@@ -1375,7 +1400,8 @@ function advanceCar(dt, inp, free) {
     // Keep the original track limits even when the tire is on a paved apron.
     const outside = ad > HALF_W + (hasK ? KERB_W : 0.35);
     if (!outside) allOff = false;
-    const surface = simulation || p.pit || (outside && T.pit) ? T.surfaceAt?.(wx, wy) : null;
+    const sampleRoad = simulation || p.pit || (T.pit && (outside || T.pit.open[p.idx]));
+    const surface = sampleRoad ? T.surfaceAt?.(wx, wy) : null;
     c.off[i] = Number(surface ? surface === 'grass' : outside);
     c.kerb[i] = Number(surface ? surface === 'curb' : hasK && ad > HALF_W - .15 && !outside);
     c.apron[i] = Number(surface === 'apron');
