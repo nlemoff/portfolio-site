@@ -1736,6 +1736,8 @@ function lapSim(out, E = envFor(VP.id)) {
     const gripSpeed = Math.sqrt(VP.mu * g * VP.L / Math.tan(DELTA_MAX));
     out.guide = buildGuidance(RL, {
       top: vcap, distanceAt: distance, rearOffset: VP.b,
+      // The initial slope of the lateral tire curve is By × Cy per radian.
+      cornerDragFactor: m / (rollingMass * TY.By * TY.Cy),
       lateral: (v, k) => envAt(E.lat, Math.max(v, gripSpeed)) * capacity(v, k),
       acceleration: v => envAt(E.acc, v),
       coast(v, k) {

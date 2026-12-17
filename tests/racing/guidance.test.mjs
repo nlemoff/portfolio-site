@@ -78,6 +78,17 @@ test('The mapped Spa guide uses the approach speed to La Source', () => {
   assert.equal(slow.target, entry.target);
 });
 
+test('The SN5 can coast into the Michigan hairpin without a second brake request', () => {
+  const run = setup('michigan', 'mapped');
+  // The inside front wheel can lock if the driver brakes again at turn-in.
+  for (const index of [181, 182, 183]) {
+    setPosition(run, index, 25.8);
+    assert.equal(readGuidance(run.line, run.car, 0).action, 'coast', 'sample ' + index);
+  }
+  setPosition(run, 181, 28);
+  assert.equal(readGuidance(run.line, run.car, 0).action, 'brake');
+});
+
 test('A fast kink at Donington does not hide the slower turn that requires the brakes', () => {
   const run = setup('donington', 'mapped');
   setPosition(run, 360, 118);

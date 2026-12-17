@@ -34,7 +34,7 @@ function coastLimit(i, seconds, speed, distance, coast) {
 
 // The simulated lap estimates the limit of the car. The guide leaves room for
 // changes in wheel load, a steering correction, and the time to move a foot.
-export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, acceleration, rearOffset }) {
+export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, acceleration, rearOffset, cornerDragFactor }) {
   const { N, len } = line;
   const bend = new Float64Array(N), distance = new Float64Array(N), arc = new Float64Array(N + 1);
   const turn = new Float64Array(N), drive = new Float64Array(N), speed = new Float64Array(N);
@@ -70,7 +70,11 @@ export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, 
     speed[i] = Math.min(turn[i], Math.sqrt(Math.max(1, v * v + 2 * distance[i] * decel)));
   }
   for (let i = 0; i < N; i++) {
-    brake[i] = coastLimit(i, reactionTime, speed, distance, coast) + brakeMargin;
+    // Lateral slip also slows the car during the driver's reaction time.
+    // Estimate that loss before a new brake request. Keep the same apex speed.
+    const v = speed[i];
+    const cornerDrag = v * v * bend[i] * lateralUse(v, i) * cornerDragFactor;
+    brake[i] = coastLimit(i, reactionTime, speed, distance, coast) + brakeMargin + reactionTime * cornerDrag;
     release[i] = coastLimit(i, reactionTime + .95, speed, distance, coast);
     power[i] = Math.min(drive[i], coastLimit(i, reactionTime + .35, speed, distance, coast));
     // Do not call for power in a short gap between two turns.
