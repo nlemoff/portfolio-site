@@ -401,6 +401,28 @@ test('The full-screen menu prepares maps for each selected car before the first 
   }
 });
 
+test('A prepared full-screen race uses the first available display frame', async t => {
+  const page = await loadGame(t);
+  await page.evaluate(async () => {
+    const game = window.__racing;
+    const { renderer } = game;
+    window.createImageBitmap = async () => ({ close() {} });
+    renderer.initTexture = texture => texture.onUpdate?.(texture);
+    renderer.compile = () => new Set();
+    window.displays = [];
+    renderer.render = object => {
+      if (object === game.scene && !renderer.getRenderTarget()) window.displays.push(game.G.mode);
+    };
+    await document.documentElement.requestFullscreen();
+  });
+  await page.clock.runFor(2100);
+  assert.deepEqual(await page.evaluate(() => window.displays), []);
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(16);
+  assert.deepEqual(await page.evaluate(() => window.displays), ['countdown']);
+  assert.ok(await page.locator('#loadStatus').isHidden());
+});
+
 test('The grid waits for a pending shader without a synchronous draw', async t => {
   const page = await openGame(t);
   await page.evaluate(async () => {

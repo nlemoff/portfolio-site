@@ -3219,9 +3219,11 @@ function wake() {
   G.dirty = true;
   if (!rafId) {
     lastT = performance.now();
-    // Show the selected car and circuit before the GPU compiles the first frame.
+    // A cold start needs one frame to show the selected car and circuit before compilation.
     if ($('title').hasAttribute('aria-busy')) {
-      rafId = requestAnimationFrame(() => { rafId = requestAnimationFrame(firstFrame); });
+      rafId = optics.prepared && !surfaces.decoding
+        ? requestAnimationFrame(firstFrame)
+        : requestAnimationFrame(() => { rafId = requestAnimationFrame(firstFrame); });
     } else rafId = requestAnimationFrame(tick);
   }
 }
