@@ -129,6 +129,8 @@ function recoveryReason(line, car, speed, i, j) {
   if (Math.max(car.kap[2], car.kap[3]) > .30) return 'Wheelspin';
   if (speed <= 2) return '';
   if (Math.min(...car.kap) < -.5) return 'Lockup';
+  // A single tire on grass can start a spin before the other tires slip.
+  if (car.off.some(Boolean)) return 'Grass';
   // Without a slide, the center of the car still moves sideways in a hairpin.
   const lateral = car.vy - line.guide.rearOffset * car.r;
   return car.vx < 0 || Math.abs(lateral) > .22 * speed ? 'Slide' : '';

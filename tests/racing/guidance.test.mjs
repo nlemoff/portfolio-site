@@ -107,6 +107,7 @@ test('The guide cancels a forward brake marker if the car loses grip or directio
     ['Wrong way', { psi: car.psi + Math.PI }],
     ['Reverse', { rev: true, vx: -2 }],
     ['Lockup', { kap: [-.92, 0, 0, 0] }],
+    ['Grass', { off: [0, 0, 1, 0] }],
     ['Slide', { vy: 8 }],
   ]) {
     const cue = readGuidance(line, { ...car, ...change }, .1, approach);
@@ -115,6 +116,19 @@ test('The guide cancels a forward brake marker if the car loses grip or directio
     assert.equal(cue.target, 0);
     assert.equal(cue.bar, -1);
   }
+});
+
+test('A driver can move off the grass after the rear wheels regain grip', () => {
+  const run = setup('spa', 'mapped');
+  setPosition(run, 78, 8);
+  const { car, line } = run;
+  car.off.fill(1);
+  car.kap[2] = 3;
+  assert.equal(readGuidance(line, car, 0).reason, 'Wheelspin');
+  car.kap.fill(0);
+  assert.equal(readGuidance(line, car, .5).reason, 'Grass');
+  car.vx = 0;
+  assert.equal(readGuidance(line, car, 1).action, 'power');
 });
 
 test('The guide interpolates across the start line even when the nearest track sample changes', () => {
