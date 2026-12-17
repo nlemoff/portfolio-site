@@ -50,12 +50,15 @@ export function sampleWheel(wheel, circuit, p, x, y) {
   wheel.height = surfaceHeight(circuit, p, x, y);
 }
 
-// The first sample used the horizontal footprint. Correct the small shift of the
-// contact patch after the wheel plane tilts. Keep this independent of the body.
-function seatWheels({ g, wheels }, circuit, car, radius) {
+// Correct the wheel contacts after the wheel plane tilts.
+function seatVehicle({ g, body, wheels }, circuit, car, radius) {
+  body.position.x = body.position.z = 0;
   if (Math.abs(g.rotation.x) + Math.abs(g.rotation.z) < 1e-6) return;
   g.updateMatrix();
   const a = g.matrix.elements;
+  // The floor check uses world height. Express world up in the frame of the tilted car.
+  const height = body.position.y;
+  body.position.set(a[1] * height, a[5] * height, a[9] * height);
   for (const w of wheels) {
     const x = a[0] * w.x + a[8] * w.z + a[12];
     const y = a[1] * w.x + a[9] * w.z + a[13];
@@ -259,7 +262,7 @@ export function createRide(VP) {
     previous.lean = lean;
     body.position.y = pose.base - ground.y + pose.height + lift;
     body.rotation.set(pose.roll - ground.roll, 0, pose.pitch - ground.pitch);
-    seatWheels(model, circuit, car, rw);
+    seatVehicle(model, circuit, car, rw);
   }
   return { update, reset, get roadHeight() { return reference.y - .02; } };
 }

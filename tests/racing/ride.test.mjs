@@ -139,3 +139,36 @@ test('The suspension follows the cross slope on the inside of a hairpin', () => 
   assert.ok(Math.abs(reference(0, -4) - reference(2, -4) - .12) < 1e-9);
   assert.ok(Math.abs(reference(0, 5) - reference(2, 5) - .12) < 1e-9);
 });
+
+test('The floor lift on a bank keeps the wing inside the car footprint', () => {
+  const grade = .2;
+  const circuit = {
+    halfWidth: 4, project: (x, y) => ({ s: x - y, d: 0 }),
+    trackH: s => grade * s + (s > 2 ? .18 : 0),
+  };
+  const car = { x: 0, y: 0, psi: 0, vx: 10, vy: 0, r: 0, idx: 0, d: 4 };
+  const g = new Group(), body = new Group();
+  g.add(body);
+  g.position.y = .02;
+  g.rotation.set(-Math.atan(grade), 0, Math.atan(grade), 'YZX');
+  const wheels = [vehicle.a, vehicle.a, -vehicle.b, -vehicle.b].map((x, i) => {
+    const z = (i % 2 - .5) * vehicle.tw;
+    const height = circuit.trackH(x + z) + .02;
+    const steer = new Group();
+    steer.position.y = vehicle.rw;
+    return { x, z, height, asphalt: height, deflection: 0, steer };
+  });
+  const ride = createRide(vehicle);
+  ride.update({ g, body, wheels }, car, circuit, 0);
+  const center = body.getWorldPosition(new Vector3());
+  assert.ok(center.y > .14);
+  assert.ok(Math.hypot(center.x, center.z) < 1e-9);
+
+  g.rotation.set(0, 0, 0);
+  body.position.y = 0;
+  circuit.trackH = () => 0;
+  for (const wheel of wheels) wheel.height = wheel.asphalt = .02;
+  ride.reset();
+  ride.update({ g, body, wheels }, car, circuit, 1);
+  assert.equal(Math.hypot(body.position.x, body.position.z), 0);
+});
