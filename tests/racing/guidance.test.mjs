@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createModel } from '../../art/racing_tables.mjs';
+import { mappedTracks } from '../../public/games/racing/courses.js';
 import { readGuidance } from '../../public/games/racing/guidance.js';
 import { envelopes, lineOffsets } from '../../public/games/racing/tables.js';
 
@@ -46,6 +47,24 @@ test('The line leaves more room to slow down on damp pavement and with ABS off',
   assert.ok(dry.brake[40] < abs.brake[40]);
 });
 
+test('The mapped line leaves space for a correction on entry and still reaches the apex', () => {
+  const model = createModel({ envelopes, lineOffsets });
+  model.prefs.layout = 'mapped';
+  for (const [id, track] of Object.entries(mappedTracks)) {
+    model.loadLayout(id);
+    const { n } = model.buildRacingLine();
+    const { K } = model.track;
+    let closestApex = Infinity;
+    for (let i = 0; i < n.length; i++) {
+      const gap = track.halfW - Math.abs(n[i]);
+      const insideCurvature = Math.sign(n[i]) * K[i];
+      if (insideCurvature <= .01) assert.ok(gap >= 1.65, id + ' at sample ' + i);
+      if (insideCurvature > .06) closestApex = Math.min(closestApex, gap);
+    }
+    assert.ok(closestApex < 1.3, id);
+  }
+});
+
 test('The mapped Spa guide uses the approach speed to La Source', () => {
   const run = setup('spa', 'mapped');
   setPosition(run, 3, 118);
@@ -74,7 +93,9 @@ test('A fast kink at Donington does not hide the slower turn that requires the b
 
 test('The guide omits the next faster apex while the driver must still brake at Spa', () => {
   const run = setup('spa', 'mapped');
-  setPosition(run, 691, 65);
+  setPosition(run, 692, 58);
+  assert.ok(readGuidance(run.line, run.car, 0).target > 65);
+  setPosition(run, 692, 65);
   const cue = readGuidance(run.line, run.car, 0);
   assert.equal(cue.action, 'brake');
   assert.equal(cue.target, 0);

@@ -1444,9 +1444,16 @@ function advanceCar(dt, inp, free) {
    braking grip, and the friction ellipse throughout, all measured from the driving physics itself. */
 function optimizeLine() {
   const N = T.N, lim = Math.max(0.3, HALF_W - 1.1), n = new Float64Array(N);
-  // On bends with a radius below 9.5 m, leave room for the inside rear wheel.
-  const left = Float64Array.from(T.K, k => lim - .4 * smooth(.105, .19, k));
-  const right = Float64Array.from(T.K, k => -lim + .4 * smooth(.105, .19, -k));
+  function inset(insideCurvature) {
+    // Leave room for the inside rear wheel on bends with a radius below 9.5 m.
+    const rear = .4 * smooth(.105, .19, insideCurvature);
+    // The short mapped circuits put the brake zones close to the grass.
+    // Allow a 60 cm correction on entry. Use the full width at the apex.
+    const correction = TD.survey ? .6 * (1 - smooth(.01, .06, insideCurvature)) : 0;
+    return Math.max(rear, correction);
+  }
+  const left = Float64Array.from(T.K, k => lim - inset(k));
+  const right = Float64Array.from(T.K, k => -lim + inset(-k));
   const px = k => T.X[k] + T.NX[k] * n[k], py = k => T.Y[k] + T.NY[k] * n[k];
   const curv = (ax, ay, bx, by, cx, cy) => { const cr = (bx - ax) * (cy - by) - (by - ay) * (cx - bx); return 2 * cr / Math.max(1e-9, Math.hypot(bx - ax, by - ay) * Math.hypot(cx - bx, cy - by) * Math.hypot(cx - ax, cy - ay)); };
   const W = k => (k % N + N) % N;
