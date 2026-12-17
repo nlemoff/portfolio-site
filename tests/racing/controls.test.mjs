@@ -24,13 +24,13 @@ test('The arcade shows the selected record and awards the orb after a lap', asyn
   await page.locator('#gframe').scrollIntoViewIfNeeded();
   const game = page.frameLocator('#gframe').locator('main');
   await game.evaluate(() => {
-    localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify({ track: 'monza', car: 'sn5' }));
+    localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify({ track: 'monza', layout: 'legacy', car: 'sn5' }));
   });
   await page.locator('#sc-racing').filter({ hasText: '1:00.000' }).waitFor();
   const reward = page.locator('[data-orb="7"]');
   assert.ok(await reward.evaluate(orb => orb.classList.contains('hide')));
   await game.evaluate(() => {
-    localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify({ track: 'monza', car: 'sn5', handling: 'simulation' }));
+    localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify({ track: 'monza', layout: 'legacy', car: 'sn5', handling: 'simulation' }));
   });
   await page.locator('#sc-racing').filter({ hasText: '0:58.072' }).waitFor();
   assert.ok(await reward.evaluate(orb => orb.classList.contains('hide')));
@@ -40,9 +40,14 @@ test('The arcade shows the selected record and awards the orb after a lap', asyn
   await page.locator('[data-orb="7"]:not(.hide)').waitFor({ state: 'attached' });
   await game.evaluate(() => {
     localStorage.setItem('nl-racing-feb-v2:damp:monza:sn5', JSON.stringify({ bestLap: 61.202, laps: 5 }));
-    localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify({ track: 'monza', car: 'sn5', handling: 'damp' }));
+    localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify({ track: 'monza', layout: 'legacy', car: 'sn5', handling: 'damp' }));
   });
   await page.locator('#sc-racing').filter({ hasText: '1:01.202' }).waitFor();
+  await game.evaluate(() => {
+    localStorage.setItem('nl-racing-feb-v2:damp:monza-mapped:sn5', JSON.stringify({ bestLap: 62.075, laps: 3 }));
+    localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify({ track: 'monza', car: 'sn5', handling: 'damp' }));
+  });
+  await page.locator('#sc-racing').filter({ hasText: '1:02.075' }).waitFor();
 });
 
 test('Selecting the active Time Trial tab keeps the loaded game and its keyboard focus', async t => {
@@ -159,6 +164,31 @@ test('Race setup keeps the original ghost and separate lap times after a reload'
   assert.equal(await best.textContent(), '0:52.175');
   assert.ok(await ghost.isEnabled());
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v1:sn3'))), original);
+});
+
+test('A mapped circuit keeps its record separate from the previous route and ghost', async t => {
+  const page = await openGame(t);
+  const old = { bestLap: 97.120, ghost: { dt: .05, d: [0, 0, 0, 1, 0, 0] } };
+  await page.evaluate(record => {
+    localStorage.setItem('nl-racing-feb-v1:spa:sn3', JSON.stringify(record));
+    localStorage.setItem('nl-racing-feb-v1:spa-mapped:sn3', JSON.stringify({ bestLap: 99.372 }));
+  }, old);
+  await page.locator('[data-track="spa"]').click();
+  const best = page.locator('#tBest'), watch = page.locator('#watchBest');
+  assert.equal(await best.textContent(), '1:39.372');
+  assert.ok(await watch.isDisabled());
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-layout="legacy"]').click();
+  await page.locator('#setupDone').click();
+  await page.reload();
+  assert.equal(await best.textContent(), '1:37.120');
+  assert.ok(await watch.isEnabled());
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-layout="mapped"]').click();
+  await page.locator('#setupDone').click();
+  assert.equal(await best.textContent(), '1:39.372');
+  assert.ok(await watch.isDisabled());
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v1:spa:sn3'))), old);
 });
 
 test('A lighting change replaces the sky and shadow settings on the same circuit', async t => {
@@ -616,8 +646,49 @@ test('The car holds on the Spa grid until the lights go out within a frame', asy
   }
 });
 
+test('The Spa pit lane invalidates both laps at the timing line and hides the guide', async t => {
+  const page = await openGame(t);
+  await page.locator('[data-track="spa"]').click();
+  await page.locator('[data-car="sn5"]').click();
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(80);
+  await page.evaluate(() => {
+    const { G, car, placeCar, syncWheels, prefs } = window.__racing;
+    G.mode = 'racing';
+    prefs.line = true;
+    placeCar(0, .15);
+    car.vx = 10;
+    syncWheels();
+  });
+  await page.clock.runFor(48);
+  const status = () => page.evaluate(() => {
+    const { G, scene } = window.__racing;
+    return [G.lap, G.valid, scene.getObjectByName('Racing line').visible];
+  });
+  assert.deepEqual(await status(), [1, true, true]);
+  await page.evaluate(() => {
+    const { T, G, car, placeCar, syncWheels } = window.__racing;
+    const row = T.pit.rows.findLast(q => q.s < T.pit.finish - 1);
+    G.s1 = G.s2 = true;
+    placeCar(-1);
+    Object.assign(car, { x: row.x, y: row.y, psi: Math.atan2(-row.nx, row.ny), vx: 10 });
+    syncWheels();
+  });
+  await page.clock.runFor(48);
+  assert.deepEqual(await status(), [1, false, false]);
+  await page.clock.runFor(224);
+  assert.deepEqual(await status(), [2, false, false]);
+  assert.match(await page.locator('#warn').textContent(), /Pit lane/);
+  await page.evaluate(() => window.__racing.placeCar(110));
+  await page.clock.runFor(32);
+  assert.deepEqual(await status(), [2, false, true]);
+});
+
 test('The verge at the Spa hairpin meets the rail below the upper bank', async t => {
   const page = await openGame(t);
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-layout="legacy"]').click();
+  await page.locator('#setupDone').click();
   await page.locator('[data-track="spa"]').click();
   await page.locator('#watchSim').click();
   await page.clock.runFor(80);
@@ -645,6 +716,9 @@ test('The verge at the Spa hairpin meets the rail below the upper bank', async t
 
 test('The verge follows the rail through tight turns on level ground', async t => {
   const page = await openGame(t);
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-layout="legacy"]').click();
+  await page.locator('#setupDone').click();
   const contacts = [];
   // The right front tire of the SN4 lost contact here between two rail supports.
   for (const [track, x, y] of [['monza', 76.33, 163.78], ['michigan', -206.51, 26.42]]) {
@@ -1026,6 +1100,23 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
     return line.visible && line.material.uniforms.action.value.getHexString();
   });
   assert.equal(await arrows(), 'ff352d');
+  // Inside La Source, the first visible arrow is 11.6 m along the line.
+  await page.evaluate(() => {
+    const { G, car, T, placeCar, syncWheels } = window.__racing;
+    const k = 61;
+    G.camInit = false;
+    placeCar(k);
+    car.x -= 2.9 * T.NX[k];
+    car.y -= 2.9 * T.NY[k];
+    car.vx = 55 / 3.6;
+    car.psi -= Math.PI / 12;
+    syncWheels();
+  });
+  await page.clock.runFor(16);
+  assert.equal(await arrows(), 'ff352d');
+  const range = await page.evaluate(() =>
+    window.__racing.scene.getObjectByName('Racing line').material.uniforms.cueRange.value);
+  assert.ok(range > 11.6);
   await page.keyboard.press('l');
   await page.clock.runFor(32);
   assert.equal(await arrows(), false);

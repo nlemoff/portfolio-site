@@ -140,7 +140,12 @@
       <span>Less grip on wet asphalt. Optional light rain.</span>
     </button>
   </div>
-  <p>Each mode keeps separate records and ghosts.</p>
+  <h3 id="layoutLabel">Spa · Monza · Donington</h3>
+  <div class="setup-choices layout-choices" role="group" aria-labelledby="layoutLabel">
+    <button class="btn" data-layout="mapped"><b>Mapped</b><span>Scaled routes with pit lanes</span></button>
+    <button class="btn" data-layout="legacy"><b>Legacy</b><span>Previous tracks and ghosts</span></button>
+  </div>
+  <p>Each layout and handling mode keeps separate records and ghosts.</p>
   <div class="setup-choices rain-choice hidden" id="rainChoice">
     <button class="btn" id="setupRain" aria-describedby="rainInfo">Light rain <b>Off</b></button>
     <span id="rainInfo">Rain adds sound and water on the visor. Grip stays the same.</span>
@@ -211,6 +216,8 @@
   <div class="guide-key"><span>Accelerate</span><span>Coast</span><span>Brake</span></div>
   <p>The closest arrows show the pedal cue. Release both pedals on yellow. The white bar shows where to brake at your current speed. Apex shows the estimated corner speed in km/h.</p>
   <p>Use the pause menu to change assists or turn on the driver aid. Auto adjusts the resolution. Ultra adds live reflections and supports up to 4K.</p>
+  <p>Spa, Monza, and Donington use scaled routes and elevations. A lap through the pits does not count.</p>
+  <p class="map-credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="./assets/CREDITS.md" target="_blank" rel="noopener">Terrain and licenses</a></p>
   <p id="padHint" class="hidden">Use the left stick to steer. Use RT and LT to drive. Select a car with LB and RB. Press X for the line, Y for the camera, and Start to pause.</p>
 </dialog>
 
@@ -423,6 +430,8 @@
 <script type="module">
 import * as THREE from 'three';
 import { TRACKS as REAL_TRACKS } from './tracks.js';
+import { mappedTracks, mappedRoute, courseTerrain } from './courses.js';
+import { createPitLane } from './pits.js';
 import { disposeGroup, lightCircuit, loadSurfaces } from './graphics.js';
 import { LOOKS, assembleCar, makeCar, disposeCar, poseVehicle, updateRide, trackVehicle } from './vehicle.js';
 import { createTrackEdges } from './barriers.js';
@@ -488,7 +497,7 @@ const KEY = 'nl-racing-ampere-v1';
 // records are per car (and per physics version: laps from the old generic car don't carry over)
 const recordPrefix = { original: 'nl-racing-feb-v1:', simulation: 'nl-racing-feb-v2:', damp: 'nl-racing-feb-v2:damp:' };
 const handlingLabel = { original: 'Original', simulation: 'Simulation', damp: 'Damp track' };
-const STORE_KEY = id => recordPrefix[prefs.handling] + (prefs.track && prefs.track !== 'ridge' ? prefs.track + ':' : '') + id;
+const STORE_KEY = id => recordPrefix[prefs.handling] + (T.key === 'ridge' ? '' : T.key + ':') + id;
 const freshStore = () => ({ bestLap: null, bestSec: [null, null, null], ghost: null, tel: null, laps: 0 });
 let store = freshStore(), saveNote = '', unsavedLaps = 0;
 // Keep only the records that the browser could not save in full.
@@ -570,6 +579,7 @@ function save() {
 }
 let prefs = { handling: 'original', assist: true, aid: false, ghost: true, ultra: false, cam: 0, car: 'sn3', track: 'ridge', line: true, wheelRot: 900, ffbGain: 60, ffbInv: false };
 try { const p = localStorage.getItem(KEY + '-prefs'); if (p) prefs = Object.assign(prefs, JSON.parse(p)); } catch (e) {}
+if (prefs.layout !== 'legacy') prefs.layout = 'mapped';
 if (!Object.hasOwn(recordPrefix, prefs.handling)) prefs.handling = 'original';
 if (!['overcast', 'sunset', 'floodlights'].includes(prefs.lighting)) prefs.lighting = 'circuit';
 prefs.rain = prefs.rain === true;
@@ -679,16 +689,29 @@ const SEG = [['S',222.06],['R',18,150],['S',60],['L',45,80],['S',40],['R',55,45]
 const TRACK_DEFS = Object.assign({ ridge: { name: 'Ridge', sub: 'Original circuit', halfW: 5.6, seg: SEG, len: 1701, elevMode: 'ridge', smooth: 30 } }, REAL_TRACKS);
 const TRACK_IDS = Object.keys(TRACK_DEFS);
 let TRACK_ID, TD, HALF_W, KERB_W, T, elevation;
+function trackDefinition(id) {
+  return prefs.layout === 'mapped' && Object.hasOwn(mappedTracks, id) ? mappedTracks[id] : TRACK_DEFS[id];
+}
 function loadLayout(id) {
   TRACK_ID = TRACK_IDS.includes(id) ? id : 'ridge';
-  TD = TRACK_DEFS[TRACK_ID];
+  TD = trackDefinition(TRACK_ID);
   HALF_W = TD.halfW;
   KERB_W = Math.min(1.25, 0.25 * HALF_W);
   T = buildTrack();
+  T.key = TRACK_ID + (TD.survey ? '-mapped' : '');
+  if (TD.survey) {
+    T.scale = TD.scale;
+    T.startM = TD.startM;
+    T.terrainHeight = courseTerrain(T, TD.survey);
+    T.extent = 0;
+    for (let i = 0; i < T.N; i++) T.extent = Math.max(T.extent, Math.hypot(T.X[i], T.Y[i]));
+    T.pit = createPitLane(T, TRACK_ID, TD);
+  }
   T.edges = createTrackEdges(T);
   elevation = roadProfile(T);
 }
 function centerline(TD) {
+  if (TD.survey) return mappedRoute(TD);
   const SEG = TD.seg;
   let x = 0, y = 0, h = 0; const raw = [[0, 0]]; const segEnd = [];
   for (const s of SEG) {
@@ -724,8 +747,8 @@ function centerline(TD) {
 }
 function buildTrack() {
   const WALL = HALF_W + 9.5;
-  const { X, Y, N, ds, L: TRACK_LEN, s0, segEnd, cum, sc } = centerline(TD);
-  const TX = new Float32Array(N), TY = new Float32Array(N), NX = new Float32Array(N), NY = new Float32Array(N), K = new Float32Array(N), H = new Float32Array(N), HD = new Float32Array(N);
+  const { X, Y, N, ds, L: TRACK_LEN, s0, segEnd, cum, sc, H: surveyedHeight } = centerline(TD);
+  const TX = new Float32Array(N), TY = new Float32Array(N), NX = new Float32Array(N), NY = new Float32Array(N), K = new Float32Array(N), H = surveyedHeight ?? new Float32Array(N), HD = new Float32Array(N);
   for (let k = 0; k < N; k++) { const a = (k - 1 + N) % N, b = (k + 1) % N; let tx = X[b] - X[a], ty = Y[b] - Y[a]; const l = Math.hypot(tx, ty); tx /= l; ty /= l; TX[k] = tx; TY[k] = ty; NX[k] = -ty; NY[k] = tx; }
   for (let k = 0; k < N; k++) { const a = (k - 3 + N) % N, b = (k + 3) % N; K[k] = wrapA(Math.atan2(TY[b], TX[b]) - Math.atan2(TY[a], TX[a])) / (6 * ds); }
   const lapFrac = k => ((k * ds + s0) % TRACK_LEN) / TRACK_LEN; // position in the source layout (0 = its first segment)
@@ -734,7 +757,7 @@ function buildTrack() {
     const E = TD.elev, eAt = u => { let i = E.length - 1; for (let j = 0; j < E.length; j++) if (E[j][0] <= u) i = j; const a = E[i], b = E[(i + 1) % E.length], span = ((b[0] - a[0]) + 1) % 1 || 1; return lerp(a[1], b[1], clamp(((u - a[0]) + 1) % 1 / span, 0, 1)); };
     const raw2 = new Float32Array(N); for (let k = 0; k < N; k++) raw2[k] = eAt(lapFrac(k));
     for (let k = 0; k < N; k++) { let a = 0; for (let q = -7; q <= 7; q++) a += raw2[(k + q + N) % N]; H[k] = a / 15; }
-  } else for (let k = 0; k < N; k++) {
+  } else if (!surveyedHeight) for (let k = 0; k < N; k++) {
     const u = k / N, s2 = Math.sin(Math.PI * u) ** 2;
     H[k] = TD.elevMode === 'ridge' ? 13 * s2 + 4.5 * Math.sin(6 * Math.PI * u + 0.6) * s2 + 1.5 * Math.sin(10 * Math.PI * u) * s2
       : TD.elevMode === 'gentle' ? 3 * s2 + 1.2 * Math.sin(6 * Math.PI * u + 1) * s2 : 0.15 * Math.sin(2 * Math.PI * u) ** 2;
@@ -743,9 +766,10 @@ function buildTrack() {
   // kerbs where curvature is high for this track (dilated); narrow FSAE-style tracks only kerb the tight stuff
   const kerbR = HALF_W < 4 ? 14 : HALF_W < 5 ? 45 : 110, kd = HALF_W < 4 ? 3 : 7;
   const kerb = new Uint8Array(N); for (let k = 0; k < N; k++) if (Math.abs(K[k]) > 1 / kerbR) for (let q = -kd; q <= kd; q++) kerb[(k + q + N) % N] = 1;
-  // sector boundaries: the original track's are hand-placed (end of the esses and of the hook); others split in thirds
-  const segS = segEnd.map(i => ((cum[Math.min(i, cum.length - 1)] * sc - s0) % TRACK_LEN + TRACK_LEN) % TRACK_LEN);
-  const sectors = TRACK_ID === 'ridge' ? [segS[4] + 8, segS[10] + 10] : [TRACK_LEN / 3, TRACK_LEN * 2 / 3];
+  // Ridge uses the exit of the esses and the hook. The older short courses use equal thirds.
+  const segmentEnd = n => ((cum[segEnd[n]] * sc - s0) % TRACK_LEN + TRACK_LEN) % TRACK_LEN;
+  const sectors = TD.sectors ?? (TRACK_ID === 'ridge'
+    ? [segmentEnd(4) + 8, segmentEnd(10) + 10] : [TRACK_LEN / 3, TRACK_LEN * 2 / 3]);
   // barrier distance per side: WALL, or halfway to another part of the lap when one runs close, or inside a
   // tight corner's radius. +side (left of travel) = WL, -side = WR.
   const WL = new Float32Array(N).fill(WALL), WR = new Float32Array(N).fill(WALL), minW = HALF_W + KERB_W + 0.8;
@@ -767,8 +791,9 @@ function buildTrack() {
     for (let k = 0; k < N; k++) { let m = 1e9; for (let q = -4; q <= 4; q++) m = Math.min(m, a[(k + q + N) % N]); W[k] = m; }
     a.set(W); for (let k = 0; k < N; k++) { let t = 0; for (let q = -4; q <= 4; q++) t += a[(k + q + N) % N]; W[k] = Math.max(minW, t / 9); }
   }
-  // grid slot: 68 m behind the line on the original track, less if the straight is short
-  const gridK = -Math.round(Math.min(68, Math.max(20, s0 + 6)) / ds);
+  // The time trial starts behind the timing line. The GP grid has its own start stripe.
+  const approach = TD.approach ?? Math.min(68, Math.max(20, s0 + 6));
+  const gridK = -Math.round(approach / ds);
   return { N, ds, L: TRACK_LEN, X, Y, TX, TY, NX, NY, K, H, HD, kerb, sectors, WL, WR, gridK };
 }
 loadLayout(prefs.track);
@@ -784,6 +809,16 @@ function project(x, y, hint, win) {
   const ex = T.X[i1] - T.X[i0], ey = T.Y[i1] - T.Y[i0]; const t = clamp(((x - T.X[i0]) * ex + (y - T.Y[i0]) * ey) / (ex * ex + ey * ey), 0, 1);
   const px = T.X[i0] + ex * t, py = T.Y[i0] + ey * t;
   const nx = lerp(T.NX[i0], T.NX[i1], t), ny = lerp(T.NY[i0], T.NY[i1], t);
+  // The pit exit at Spa bypasses the hairpin. Use its own tangent and
+  // elevation, but keep a continuous lap distance for the timer and replay.
+  if (T.pit && (x - px) ** 2 + (y - py) ** 2 > HALF_W ** 2) {
+    const pit = T.pit.project(x, y);
+    if (pit) {
+      const s = (pit.main + T.L) % T.L;
+      const k = s / T.ds, i = Math.floor(k);
+      return { idx: Math.round(k) % T.N, s, d: pit.d, nx: pit.nx, ny: pit.ny, i0: i, t: k - i, pit };
+    }
+  }
   return { idx: bi, s: (i0 + t) * T.ds, d: (x - px) * nx + (y - py) * ny, nx, ny, i0, t };
 }
 
@@ -886,7 +921,7 @@ function placeCar(k, back) {
   car.apron.fill(0);
   const i = ((k % T.N) + T.N) % T.N;
   Object.assign(car, { x: T.X[i] - T.TX[i] * (back || 0), y: T.Y[i] - T.TY[i] * (back || 0), psi: Math.atan2(T.TY[i], T.TX[i]), vx: 0, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, rev: false, revT: 0, idx: i }); syncWheels();
-  const p = project(car.x, car.y, -1, 0); car.idx = p.idx; car.s = p.s; car.d = p.d;
+  const p = project(car.x, car.y, -1, 0); car.idx = p.idx; car.s = p.s; car.d = p.d; car.pit = p.pit;
 }
 /* ---- Vehicle model: two-track with wheel dynamics, after FEBSim's two_track.py ----
    - Tyres: Pacejka "magic formula" with combined slip (the generic coefficients and weighting functions in
@@ -1268,8 +1303,8 @@ function advanceCar(dt, inp, free) {
     Fx += VP.m * road.gravityX;
     Fy += VP.m * road.gravityY;
   } else if (!free) {
-    const heading = c.psi - Math.atan2(T.TY[c.idx], T.TX[c.idx]);
-    Fx -= Wt * (T.HD[c.idx] * Math.cos(heading));
+    const heading = c.psi - (c.pit ? Math.atan2(-c.nx, c.ny) : Math.atan2(T.TY[c.idx], T.TX[c.idx]));
+    Fx -= Wt * ((c.pit?.grade ?? T.HD[c.idx]) * Math.cos(heading));
   }
   if (stopped) {
     // End the step with zero translation and yaw under the midpoint rule.
@@ -1330,16 +1365,16 @@ function advanceCar(dt, inp, free) {
   if (free) return;
   T.edges.resolve(c, VP, dx * dt, dy * dt);
   // track relation
-  const p = project(c.x, c.y, c.idx, 12); c.idx = p.idx; c.s = p.s; c.d = p.d; c.nx = p.nx; c.ny = p.ny;
+  const p = project(c.x, c.y, c.idx, 12); c.idx = p.idx; c.s = p.s; c.d = p.d; c.pit = p.pit; c.nx = p.nx; c.ny = p.ny;
   let allOff = true;
   for (let i = 0; i < 4; i++) {
     const wx = c.x + WX[i] * cp - WY[i] * sp, wy = c.y + WX[i] * sp + WY[i] * cp; c.wp[i][0] = wx; c.wp[i][1] = wy;
     const dw = c.d + (WX[i] * cp - WY[i] * sp) * p.nx + (WX[i] * sp + WY[i] * cp) * p.ny, ad = Math.abs(dw);
-    const hasK = T.kerb[p.idx];
+    const hasK = !p.pit && T.kerb[p.idx];
     // Keep the original track limits even when the tire is on a paved apron.
     const outside = ad > HALF_W + (hasK ? KERB_W : 0.35);
     if (!outside) allOff = false;
-    const surface = simulation && T.surfaceAt?.(wx, wy);
+    const surface = simulation || p.pit || (outside && T.pit) ? T.surfaceAt?.(wx, wy) : null;
     c.off[i] = Number(surface ? surface === 'grass' : outside);
     c.kerb[i] = Number(surface ? surface === 'curb' : hasK && ad > HALF_W - .15 && !outside);
     c.apron[i] = Number(surface === 'apron');
@@ -1379,7 +1414,7 @@ function optimizeLine() {
 
 function buildRacingLine() {
   const N = T.N;
-  const n = lineOffsets[TRACK_ID]?.length === N ? lineOffsets[TRACK_ID] : optimizeLine();
+  const n = lineOffsets[T.key]?.length === N ? lineOffsets[T.key] : optimizeLine();
   const X = new Float64Array(N), Y = new Float64Array(N), len = new Float64Array(N), kap = new Float64Array(N);
   for (let k = 0; k < N; k++) { X[k] = T.X[k] + T.NX[k] * n[k]; Y[k] = T.Y[k] + T.NY[k] * n[k]; }
   // curvature = heading change over +-3 samples / distance travelled. A 3-point circumradius is too noisy here:
@@ -2539,6 +2574,16 @@ btn('goBtn', () => startRun()); btn('oAssist', toggleAssist); btn('oAid', toggle
 btn('bMute', () => setSound(!AU.on)); btn('bFull', () => toggleFS(true));
 btn('touchCam', cycleCam); btn('touchPause', () => setPause(true));
 btn('tGraphics', toggleGraphics); btn('oGraphics', toggleGraphics);
+for (const button of document.querySelectorAll('[data-layout]')) {
+  button.addEventListener('click', () => {
+    if (G.mode !== 'title' || prefs.layout === button.dataset.layout) return;
+    prefs.layout = button.dataset.layout;
+    savePrefs();
+    selectTrack(TRACK_ID);
+    buildTrackChoices();
+    refreshTitle();
+  });
+}
 btn('setupAssist', toggleAssist); btn('setupAid', toggleAid);
 btn('setupRain', () => {
   prefs.rain = !prefs.rain;
@@ -2592,18 +2637,22 @@ function trackOutline({ X, Y }) {
   </svg>`;
 }
 
+function buildTrackChoices() {
+  $('trackPick').innerHTML = TRACK_IDS.map(id => {
+    const track = trackDefinition(id);
+    const route = track === TD ? T : centerline(track);
+    return `<button class="btn" role="radio" data-track="${id}" title="${track.sub}">
+      ${trackOutline(route)}<span><b>${track.name}</b><small>${(route.L / 1000).toFixed(track.survey ? 3 : 2)} km</small></span></button>`;
+  }).join('');
+}
+
 function buildTitle() {
   $('carPick').innerHTML = CAR_IDS.map((id, index) => {
     const c = CARS[id];
     return `<button class="btn" role="radio" data-car="${id}" aria-keyshortcuts="${index + 1}" title="${c.name} #${c.num} (${index + 1})">
       <b>${c.name}</b><span>${c.year}</span></button>`;
   }).join('');
-  $('trackPick').innerHTML = TRACK_IDS.map(id => {
-    const track = TRACK_DEFS[id];
-    const route = id === TRACK_ID ? T : centerline(track);
-    return `<button class="btn" role="radio" data-track="${id}" title="${track.sub}">
-      ${trackOutline(route)}<span><b>${track.name}</b><small>${(route.L / 1000).toFixed(2)} km</small></span></button>`;
-  }).join('');
+  buildTrackChoices();
   $('carPick').addEventListener('click', e => {
     const button = e.target.closest('[data-car]');
     if (!button) return;
@@ -2625,7 +2674,7 @@ function buildTitle() {
 }
 
 function selectTrack(id) {
-  if (id === TRACK_ID) return;
+  if (trackDefinition(id) === TD) return;
   loadLayout(id);
   prefs.track = TRACK_ID;
   savePrefs();
@@ -2689,6 +2738,9 @@ function refreshTitle() {
 
 function refreshOpts() {
   if (G.mode === 'title') schedulePreparation();
+  for (const button of document.querySelectorAll('[data-layout]')) {
+    button.setAttribute('aria-pressed', button.dataset.layout === prefs.layout);
+  }
   for (const button of document.querySelectorAll('[data-handling]')) {
     button.setAttribute('aria-pressed', button.dataset.handling === prefs.handling);
   }
@@ -3093,7 +3145,14 @@ function toast(big, small, kind, dur = 1.6, color) {
   dg('toastBig', big); $('toastBig').style.color = color || 'var(--cream)';
   $('toastSmall').textContent = small || ''; $('toastSmall').className = 'chip ' + (kind || 'n'); G.toastT = dur;
 }
-function warn() { G.warnT = 1.8; }
+function invalidateLap(message) {
+  if (!G.valid) return;
+  G.valid = false;
+  $('curTime').classList.add('x');
+  $('warn').textContent = message;
+  G.warnT = 1.8;
+  beep(180, 0.3, 'square', 0.08);
+}
 
 function onSector(i, tCross) {
   syncRecord();
@@ -3160,7 +3219,7 @@ function showResults() {
   $('resBig').textContent = fmt(G.runBest);
   if (anyPB) $('resBig').insertAdjacentHTML('beforeend', '<span class="tag">New best</span>');
   const simTxt = G.runBest != null ? (G.prevBest == null ? '' : ' · ') + 'Sim <b>' + fmt(RL.lap) + '</b> ' + fmtD(G.runBest - RL.lap) : '';
-  $('resSub').innerHTML = (G.runBest == null ? 'Cut a corner and the lap does not count.'
+  $('resSub').innerHTML = (G.runBest == null ? 'Stay on the circuit for a valid lap.'
     : G.prevBest == null ? ''
     : anyPB ? 'Was <b>' + fmt(G.prevBest) + '</b> ' + fmtD(G.runBest - G.prevBest)
     : 'Best <b>' + fmt(G.prevBest) + '</b> ' + fmtD(G.runBest - G.prevBest)) + simTxt;
@@ -3327,11 +3386,13 @@ function simulate(dt) {
   // A line crossing ends one trace and starts the next in the same physics step.
   const crossed = prevS > T.L - 40 && s < 40 && (G.lap === 0 || (G.s1 && G.s2));
   if (G.lap >= 1) {
+    if (car.pit?.separate) invalidateLap('Pit lane · Lap invalid');
     recordDistance(G.rec, prevS, crossed ? s + T.L : s, G.t - G.lapStart, dt, previous, car, GRID, T.L);
   }
   if (crossed) {
     const f = (T.L - prevS) / (s + T.L - prevS);
     onLine(prevT + dt * f, dt);
+    if (G.mode === 'racing' && car.pit?.separate) invalidateLap('Pit lane · Lap invalid');
     if (G.mode === 'racing') recordDistance(G.rec, prevS - T.L, s, G.t - G.lapStart, dt, previous, car, GRID, T.L);
   }
   if (G.lap >= 1 && G.mode === 'racing') {
@@ -3340,7 +3401,10 @@ function simulate(dt) {
     if (G.s1 && !G.s2 && prevS < T.sectors[1] && s >= T.sectors[1] && s - prevS < 20) { G.s2 = true; onSector(1, prevT + dt * (T.sectors[1] - prevS) / (s - prevS)); }
     // corner cutting: all four wheels off on the inside of a corner
     const k = T.K[car.idx];
-    if (car.allOff && Math.abs(k) > 1 / 160 && Math.sign(car.d) === Math.sign(k)) { G.cutT += dt; if (G.cutT > 0.25 && G.valid) { G.valid = false; $('curTime').classList.add('x'); warn(); beep(180, 0.3, 'square', 0.08); } }
+    if (car.allOff && Math.abs(k) > 1 / 160 && Math.sign(car.d) === Math.sign(k)) {
+      G.cutT += dt;
+      if (G.cutT > .25) invalidateLap('Lap invalid');
+    }
     G.recorder.sample(previous, car, lt, dt);
   }
 }
@@ -3442,7 +3506,7 @@ function tick(now) {
   if (running) {
     if (car.impact > 0) {
       G.shake = Math.min(1.2, G.shake + car.impact * 0.06); noiseHit(Math.min(0.5, car.impact * 0.04), 0.35, 900); noiseHit(Math.min(0.3, car.impact * 0.03), 0.12, 4000, 0, 'highpass');
-      spray.impact(car, trackH(car.s));
+      spray.impact(car, car.pit?.h ?? trackH(car.s));
       padRumble(Math.min(1, car.impact * 0.08), 180);
       car.impact = 0;
     }
@@ -3515,7 +3579,7 @@ function tick(now) {
   if (rain) scene.fog.density *= 1.14;
   rain?.update(camera, { time: frameTime, speed: v, height: canvas.height, quality, view, lightSpray: circuitLight.lightSpray });
   if (!parked) {
-    const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t) : null;
+    const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t, camera) : null;
     updateInstruments(subject, gpos, v * 3.6, cue);
   }
   if (G.toastT > 0) {

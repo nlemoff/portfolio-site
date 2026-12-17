@@ -28,7 +28,7 @@ function landscape({ inner, extent, slope }) {
   return geometry;
 }
 
-export function buildHills({ scene, trackId, surfaces }, sun) {
+export function buildHills({ scene, trackId, track, surfaces }, sun) {
   const direction = sun.position.clone().sub(sun.target.position).normalize();
   const strength = Math.min(1, sun.intensity / 3);
   const material = new THREE.ShaderMaterial({
@@ -88,7 +88,10 @@ export function buildHills({ scene, trackId, surfaces }, sun) {
       }
     `,
   });
-  const mesh = new THREE.Mesh(landscape(fields[trackId]), material);
+  const field = fields[trackId];
+  const inner = track?.extent ? track.extent + 160 : field.inner;
+  const extent = field.inner * field.extent / inner;
+  const mesh = new THREE.Mesh(landscape({ ...field, inner, extent }), material);
   mesh.name = 'Surrounding hills';
   mesh.visible = surfaces.relief.image.width > 1;
   mesh.renderOrder = 9;

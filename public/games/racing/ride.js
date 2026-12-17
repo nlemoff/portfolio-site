@@ -25,6 +25,7 @@ export function createLivePose(car, step) {
 // Interpolate between the two transverse sections of the road. A projection onto
 // the centerline can jump between segments on the outside of a steep turn.
 function asphaltHeight(circuit, p, x, y) {
+  if (p.pit) return surfaceHeight(circuit, p, x, y);
   if (!circuit.scene) return circuit.trackH(p.s) + .02;
   const { N, X, Y, TX, TY, H } = circuit.track;
   const i = p.i0, j = (i + 1) % N;

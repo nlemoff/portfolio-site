@@ -1,4 +1,5 @@
 import { frontWheelAngle } from './driveline.js';
+import { pitBoundaries } from './pits.js';
 
 // The road, banks, camera, and collision solver use the same finite rail segments.
 export function createTrackEdges(track) {
@@ -36,6 +37,7 @@ export function createTrackEdges(track) {
   }
 
   const { bankAt, wallAt, samples } = bankProfiles(track, nearest);
+  if (track.pit) track.pit.boundaries = pitBoundaries(track, wallAt);
   const nearbyRails = indexRails(track, wallAt, samples);
   const resolve = barrierContacts(track, nearbyRails);
   return { nearest, wallAt, bankAt, samples, nearbyRails, resolve };
@@ -76,7 +78,8 @@ function bankProfiles(t, nearest) {
       // Span the apex if the rail cannot fit between the curb and the opposite bank.
       if (!folded[i] && width >= minimumWidth) samples[side].push(i);
       rail[i] = Math.max(minimumWidth, width);
-      bank[i] = Math.max(limit, rail[i] + .1);
+      const divider = t.pit?.side === side && t.pit.separator[i];
+      bank[i] = divider ? rail[i] + .8 : Math.max(limit, rail[i] + .1);
     }
   }
   return {
@@ -106,28 +109,34 @@ function indexRails(track, wallAt, samples) {
   const reach = 6.9 + .5; // Maximum photo distance plus lens clearance.
   const cell = x => Math.floor(x / 12);
   const key = (x, y) => x * 8192 + y;
+  function add(a, b) {
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length < 1e-7) return;
+    const segment = {
+      a, b, nx: (a.y - b.y) / length, ny: (b.x - a.x) / length,
+      minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x),
+      minY: Math.min(a.y, b.y), maxY: Math.max(a.y, b.y),
+    };
+    for (let x = cell(segment.minX - reach); x <= cell(segment.maxX + reach); x++) {
+      for (let y = cell(segment.minY - reach); y <= cell(segment.maxY + reach); y++) {
+        const id = key(x, y);
+        if (!cells.has(id)) cells.set(id, []);
+        cells.get(id).push(segment);
+      }
+    }
+  }
   for (const side of [-1, 1]) {
     const points = samples[side].map(i => {
       const offset = side * wallAt(i, side);
       return { x: track.X[i] + offset * track.NX[i], y: track.Y[i] + offset * track.NY[i] };
     });
     for (let i = 0; i < points.length; i++) {
-      const a = points[i], b = points[(i + 1) % points.length];
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      if (length < 1e-7) continue;
-      const segment = {
-        a, b, nx: (a.y - b.y) / length, ny: (b.x - a.x) / length,
-        minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x),
-        minY: Math.min(a.y, b.y), maxY: Math.max(a.y, b.y),
-      };
-      for (let x = cell(segment.minX - reach); x <= cell(segment.maxX + reach); x++) {
-        for (let y = cell(segment.minY - reach); y <= cell(segment.maxY + reach); y++) {
-          const id = key(x, y);
-          if (!cells.has(id)) cells.set(id, []);
-          cells.get(id).push(segment);
-        }
-      }
+      if (track.pit?.side === side && track.pit.open[samples[side][i]]) continue;
+      add(points[i], points[(i + 1) % points.length]);
     }
+  }
+  for (const { points } of track.pit?.boundaries ?? []) {
+    for (let i = 1; i < points.length; i++) add(points[i - 1], points[i]);
   }
   const empty = [];
   return car => cells.get(key(cell(car.x), cell(car.y))) ?? empty;

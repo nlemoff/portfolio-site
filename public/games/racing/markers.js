@@ -24,11 +24,47 @@ const courses = {
     approaches: [[190, 100], [550, 100], [654, 50], [764, 25], [1084, 100], [1438, 100]],
     chevrons: [202, 560, 688, 782, 1101, 1472, 1514],
     sectorSides: [1, 1],
+    railSectors: ['S2', 'S3'],
   },
   donington: {
     approaches: [[148, 50], [368, 100], [542, 50, 1], [814, 100], [1146, 50], [1434, 100], [1598, 50]],
     chevrons: [162, 382, 404, 563, 850, 1452, 1612],
     sectorSides: [-1, 1],
+    railSectors: ['S2', 'S3'],
+  },
+};
+
+// Turn entries and chevrons use survey meters from the finish line.
+// Each board shows the distance to the turn in game meters.
+const mappedMarkers = {
+  spa: {
+    // La Source, Les Combes, Bruxelles, Speaker's Corner, Pouhon, Fagnes, Campus, Bus Stop.
+    approaches: [
+      [374, 50, 1], [2404, 100, 1], [2994, 50, 1], [3268, 25, 1],
+      [3778, 50, -1], [4454, 50, 1], [4914, 25, -1], [6738, 100, 1],
+    ],
+    // Leave the outside of the last turn clear for the pit entrance.
+    chevrons: [
+      399, 1070, 1152, 1320, 2431, 2548, 2657, 3059, 3299,
+      3891, 4119, 4550, 4693, 4991, 5184, 5929, 6231, 6756,
+    ],
+    sectorSides: [-1, 1],
+  },
+  monza: {
+    // Rettifilo, Roggia, the two Lesmo turns, Ascari, Alboreto.
+    approaches: [[920, 100, 1], [2139, 100, -1], [2498, 50, 1], [2862, 50, 1], [3942, 100, -1], [5118, 100, 1]],
+    chevrons: [933, 1000, 1525, 2151, 2220, 2522, 2886, 3958, 4084, 4168, 5141, 5300],
+    sectorSides: [1, 1],
+  },
+  donington: {
+    // The Redgate boards clear the pit exit. The Goddards boards clear the parallel straight.
+    approaches: [
+      [390, 50, -1], [1158, 50, 1], [1788, 50, 1], [2130, 50, 1],
+      [2880, 100, -1], [3362, 100, 1], [3755, 50, 1],
+    ],
+    chevrons: [455, 632, 960, 1181, 1402, 1666, 1839, 2161, 2896, 2956, 3419, 3802],
+    sectorSides: [-1, 1],
+    railSectors: ['S2'],
   },
 };
 
@@ -86,7 +122,8 @@ function signFace(label, side) {
 }
 
 export function buildMarkers({ scene, track, trackId, wallAt, land, surfaces }) {
-  const course = courses[trackId];
+  const course = track.pit ? mappedMarkers[trackId] : courses[trackId];
+  const stationScale = track.pit ? track.scale : 1;
   const group = new THREE.Group();
   group.name = 'Circuit markers';
   const faces = new THREE.MeshLambertMaterial({ map: signAtlas(trackId) });
@@ -106,9 +143,8 @@ export function buildMarkers({ scene, track, trackId, wallAt, land, surfaces }) 
 
   function board(k, side, label) {
     const turn = label === 'turn';
-    // The sector splits at Monza and Donington are in bends. Their signs follow the
-    // rail. On straights, signs stand behind the rail and face the approach.
-    const alongRail = turn || (typeof label === 'string' && (trackId === 'monza' || trackId === 'donington'));
+    // In a bend, the sector sign follows the rail. On a straight, it faces the driver.
+    const alongRail = turn || course.railSectors?.includes(label);
     const width = (turn ? 3.45 : 2.15) * scale, height = 1.25 * scale;
     const offset = wallAt(k, side) + (alongRail ? .02 : width / 2 + .2);
     const a = land.at(k, side * offset);
@@ -146,13 +182,15 @@ export function buildMarkers({ scene, track, trackId, wallAt, land, surfaces }) 
   }
 
   // Read the curvature just past the entry, where the turn direction is clear.
-  for (const [entry, firstDistance, side = outside(sample(entry + 6))] of course.approaches) {
+  for (const [station, firstDistance, fixedSide] of course.approaches) {
+    const entry = station * stationScale;
+    const side = fixedSide ?? outside(sample(entry + 6));
     for (const distance of distances) {
       if (distance <= firstDistance) board(sample(entry - distance), side, distance);
     }
   }
   for (const s of course.chevrons) {
-    const k = sample(s);
+    const k = sample(s * stationScale);
     board(k, outside(k), 'turn');
   }
   track.sectors.forEach((s, i) => board(sample(s), course.sectorSides[i], 'S' + (i + 2)));

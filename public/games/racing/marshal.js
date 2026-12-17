@@ -9,11 +9,35 @@ const locations = {
   donington: [[112, 1], [412, -1], [829, 1]],
 };
 
+// Approximate post locations from the FIA circuit maps and the Donington marshal guide.
+// The first value is the distance in survey meters from the finish line.
+const mappedSites = {
+  spa: [
+    [486, 1], [860, 1], [1510, -1], [1970, -1],
+    [2686, -1], [3130, 1], [3550, -1], [3970, -1], [4515, -1], [4760, -1],
+    [5540, 1], [6276, -1],
+  ],
+  monza: [
+    [813, -1], [1356, 1], [1602, 1],
+    [2034, 1], [2424, -1], [2983, -1], [3377, -1],
+    [4008, 1], [4584, -1], [4918, -1], [5406, 1],
+  ],
+  donington: [
+    [480, 1], [820, 1],
+    [1210, 1], [1560, -1], [1870, 1], [2290, 1], [2510, 1],
+    [2992, 1], [3334, 1], [3860, -1],
+  ],
+};
+
 function sites(trackId, land) {
-  return (locations[trackId] ?? []).map(([k, side]) => {
+  const track = land.track;
+  const positions = track?.pit ? mappedSites[trackId] : locations[trackId];
+  const approach = track?.pit ? Math.round(24 / track.ds) : 12;
+  return (positions ?? []).map(([position, side]) => {
+    const k = track?.pit ? Math.round(position * track.scale / track.ds) : position;
     const p = land.at(k, side * (land.wallAt(k, side) + 4));
     // Face a car about 24 meters before the post. Keep the front pillars clear of the driver's view.
-    const eye = land.at(k - 12, 0);
+    const eye = land.at(k - approach, 0);
     return { ...p, side, yaw: Math.atan2(eye.x - p.x, p.y - eye.y) };
   });
 }
@@ -398,7 +422,7 @@ function shelter(material) {
   source.computeBoundingSphere();
   const { position, normal, uv } = source.attributes;
   function levels(sector) {
-    // Only the plate in the bottom row changes. All three posts share the other buffers.
+    // Only the plate in the bottom row changes. All sectors share the other buffers.
     const coords = uv.clone();
     for (let i = 0; i < coords.count; i++) {
       if (coords.getY(i) < .25) coords.setX(i, coords.getX(i) + (sector - 1) / 4);
@@ -421,15 +445,19 @@ export function buildMarshalPosts({ trackId, track, land, scenery }, spectators,
   const posts = sites(trackId, land);
   if (!posts.length) return;
   const model = shelter(shelterMaterial(style));
+  const sectors = [[], [], []];
   for (const { x, y, h, yaw, side, k } of posts) {
-    const sector = 1 + track.sectors.filter(s => k * track.ds >= s).length;
+    const sector = track.sectors.filter(s => k * track.ds >= s).length;
     const group = new THREE.Group();
     group.position.set(x, h + .91, -y);
     group.rotation.y = yaw;
     group.updateMatrixWorld();
     const matrix = group.matrixWorld;
     const bounds = model.bounds.clone().applyMatrix4(matrix);
-    scenery.add([{ matrix, bounds, height: 3.5, color: new THREE.Color() }], model.levels(sector), [160, 60]);
+    sectors[sector].push({ matrix, bounds, height: 3.5, color: new THREE.Color() });
     spectators.marshal(group, -.14, 0, .04, -.27 * side, side);
+  }
+  for (const [i, instances] of sectors.entries()) {
+    if (instances.length) scenery.add(instances, model.levels(i + 1), [160, 60]);
   }
 }

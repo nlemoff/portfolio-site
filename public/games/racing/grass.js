@@ -203,6 +203,7 @@ export function plantGrass(circuit) {
       // Below a 20-meter radius, the apron can cross the verge or two sides of a hairpin can overlap.
       const tight = kerb[i] && kerb[j] && Math.max(Math.abs(K[i]), Math.abs(K[j])) > 1 / 20;
       for (const side of [-1, 1]) {
+        if (track.pit?.side === side && track.pit.open[i]) continue;
         const row = (i + (side > 0 ? N + 1 : 0)) * stride;
         const startEdge = edge(row), endEdge = edge(row + stride);
         const width = Math.min(wallAt(i, side) - startEdge, wallAt(j, side) - endEdge) - .25;

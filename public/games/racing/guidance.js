@@ -80,7 +80,7 @@ export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, 
       ahead += distance[j];
     }
   }
-  return { brake, release, power, turn, arc, top, acceleration, rearOffset };
+  return { brake, release, power, turn, approach: speed, arc, top, acceleration, rearOffset };
 }
 
 function positionOnLine({ X, Y, N, len }, car) {
@@ -103,7 +103,7 @@ function positionOnLine({ X, Y, N, len }, car) {
 // Keep one speed label through the approach. A short change in curvature
 // inside a turn must not send the label to another corner.
 function preview(line, i, fraction, speed) {
-  const { N, len, guide: { brake, turn, top } } = line;
+  const { N, len, guide: { brake, turn, approach, top } } = line;
   const range = Math.min(135, 12 + 3.2 * speed);
   let distance = -fraction * len[i], bar = -1, apex = top;
   for (let count = 0; count < N && distance < range; count++) {
@@ -111,7 +111,8 @@ function preview(line, i, fraction, speed) {
     if (bar < 0 && brake[i] >= speed && brake[j] < speed) {
       bar = distance + len[i] * (brake[i] - speed) / (brake[i] - brake[j]);
     }
-    if (turn[i] < turn[(i + N - 1) % N] && turn[i] <= turn[j]) {
+    // Skip a kink if the next corner already requires a lower speed here.
+    if (approach[i] === turn[i] && turn[i] < turn[(i + N - 1) % N] && turn[i] <= turn[j]) {
       apex = Math.min(apex, turn[i]);
     }
     if (turn[j] > apex + 2) break;
@@ -155,5 +156,7 @@ export function readGuidance(line, car, time, previous) {
   const since = action === previous?.action ? previous.since : time;
   const position = guide.arc[i] + fraction * len[i];
   const { bar, target } = preview(line, i, fraction, speed);
-  return { action, since, position, speed, margin, target, bar: action === 'brake' ? -1 : bar };
+  // On exit, finish the current brake request before the next faster apex appears.
+  const nextFaster = action === 'brake' && target >= Math.floor(speed * 3.6);
+  return { action, since, position, speed, margin, target: nextFaster ? 0 : target, bar: action === 'brake' ? -1 : bar };
 }

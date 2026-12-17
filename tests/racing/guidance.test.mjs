@@ -4,12 +4,16 @@ import { createModel } from '../../art/racing_tables.mjs';
 import { readGuidance } from '../../public/games/racing/guidance.js';
 import { envelopes, lineOffsets } from '../../public/games/racing/tables.js';
 
-function spa(handling = 'simulation', assist = false) {
+function setup(track, layout, handling = 'simulation', assist = false) {
   const model = createModel({ envelopes, lineOffsets });
-  Object.assign(model.prefs, { handling, assist });
-  model.loadLayout('spa');
+  Object.assign(model.prefs, { layout, handling, assist });
+  model.loadLayout(track);
   model.applyCar('sn5');
   return { line: model.buildLap(), car: model.car };
+}
+
+function spa(handling, assist) {
+  return setup('spa', 'legacy', handling, assist);
 }
 
 function setPosition({ line, car }, index, kmh) {
@@ -38,6 +42,40 @@ test('The line leaves more room to slow down on damp pavement and with ABS off',
   assert.ok(damp.turn[68] < dry.turn[68]);
   assert.ok(damp.brake[40] < dry.brake[40]);
   assert.ok(dry.brake[40] < abs.brake[40]);
+});
+
+test('The mapped Spa guide uses the approach speed to La Source', () => {
+  const run = setup('spa', 'mapped');
+  setPosition(run, 3, 118);
+  const entry = readGuidance(run.line, run.car, 0);
+  assert.equal(entry.action, 'power');
+  assert.ok(entry.bar > 30 && entry.bar < 48);
+  assert.ok(entry.target >= 28 && entry.target <= 34);
+  setPosition(run, 39, 94);
+  const slow = readGuidance(run.line, run.car, 1);
+  assert.equal(slow.action, 'brake');
+  assert.equal(slow.target, entry.target);
+});
+
+test('A fast kink at Donington does not hide the slower turn that requires the brakes', () => {
+  const run = setup('donington', 'mapped');
+  setPosition(run, 360, 118);
+  const { bar } = readGuidance(run.line, run.car, 0);
+  assert.ok(bar > 20 && bar < 30);
+  for (const index of [367, 370, 376]) {
+    setPosition(run, index, 125);
+    const cue = readGuidance(run.line, run.car, 0);
+    assert.equal(cue.target, Math.floor(run.line.guide.turn[407] * 3.6));
+    if (index === 370) assert.equal(cue.action, 'brake');
+  }
+});
+
+test('The guide omits the next faster apex while the driver must still brake at Spa', () => {
+  const run = setup('spa', 'mapped');
+  setPosition(run, 691, 65);
+  const cue = readGuidance(run.line, run.car, 0);
+  assert.equal(cue.action, 'brake');
+  assert.equal(cue.target, 0);
 });
 
 test('A slow car with spinning rear wheels gets a coast cue without any change to its controls', () => {

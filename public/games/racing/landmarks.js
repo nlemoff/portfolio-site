@@ -638,8 +638,9 @@ function ardennesAtlas() {
 function ardennesHouses() {
   const finish = ardennesAtlas(), glazing = lodgeGlass(randomSequence(711));
   const { position, normal } = new THREE.BoxGeometry().attributes;
-  return (kind, length) => parts => {
+  return (kind, length, depth = 8) => parts => {
     const { group, box, beam } = parts;
+    group.scale.z = depth / 8;
     const villa = kind === 'villa', inn = kind === 'inn', cottage = kind === 'cottage';
     const timber = villa ? 0xe1c8a5 : inn ? 0x274038 : 0x523124;
     const roof = cottage ? 0x873927 : 0x3b424a, lintel = inn ? 0xe4cfac : 0xcdc0aa;
@@ -882,7 +883,7 @@ function radar({ group, box, beam }) {
   group.add(dome);
 }
 
-export function buildLandmarks({ scene, trackId, land, surfaces }) {
+export function buildLandmarks({ scene, trackId, track, land, surfaces }) {
   const cube = new THREE.BoxGeometry();
   const material = new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (ctx, w, h) => {
     const random = randomSequence(273);
@@ -895,15 +896,15 @@ export function buildLandmarks({ scene, trackId, land, surfaces }) {
   }) });
   const clearings = [];
   marshalClearings(trackId, land, clearings);
-  land.inLandmark = (x, y, radius) => clearings.some(contains => contains(x, y, radius));
-  // Positive offset is left of the road. Keep the entire tree crown outside the footprint.
-  function site(sample, offset, footprint, model, turn = 0) {
-    const { x, y, h, yaw } = land.at(sample, offset);
+  land.inLandmark = (x, y, radius) => track.pit?.clearance(x, y, radius)
+    || clearings.some(contains => contains(x, y, radius));
+  // Keep the entire tree crown outside the footprint.
+  function place({ x, y, h, yaw }, footprint, model) {
     const group = new THREE.Group();
-    group.position.set(x, offset ? land.groundHeight(x, y) : h, -y);
-    group.rotation.y = yaw + turn;
+    group.position.set(x, h, -y);
+    group.rotation.y = yaw;
     if (footprint) {
-      const cos = Math.cos(group.rotation.y), sin = Math.sin(group.rotation.y);
+      const cos = Math.cos(yaw), sin = Math.sin(yaw);
       clearings.push((a, b, r) => Math.abs((a - x) * cos + (b - y) * sin) < footprint[0] + r
         && Math.abs((b - y) * cos - (a - x) * sin) < footprint[1] + r);
     }
@@ -913,6 +914,17 @@ export function buildLandmarks({ scene, trackId, land, surfaces }) {
     }
     structure(group, cube, material, parts => model({ ...parts, ground }));
     scene.add(group);
+  }
+  // Positive offsets go left. A span across the road uses the road height.
+  function site(sample, offset, footprint, model, turn = 0) {
+    const { x, y, h, yaw } = land.at(sample, offset);
+    place({ x, y, h: offset ? land.groundHeight(x, y) : h, yaw: yaw + turn }, footprint, model);
+  }
+  // Scale the distance from the finish line. Keep the road clearances and building dimensions in meters.
+  const sample = meters => Math.round(meters * track.scale / track.ds);
+  function mapped(meters, offset, yaw, footprint, model) {
+    const { x, y } = land.at(sample(meters), offset);
+    place({ x, y, h: land.groundHeight(x, y), yaw }, footprint, model);
   }
   if (trackId === 'ridge') {
     site(114, 37, [12, 10], ridgeLodge);
@@ -924,14 +936,34 @@ export function buildLandmarks({ scene, trackId, land, surfaces }) {
     for (const k of [60, 108, 169, 222, 291, 449]) site(k, -28, [6, 4], stadiumLights);
   } else if (trackId === 'spa') {
     const house = ardennesHouses();
+    if (track.pit) {
+      mapped(390.5, 28, -.35, [12, 9], house('inn', 17));
+      mapped(1052, -26, .75, [11, 8], house('villa', 12));
+      // The small footprint keeps the steps on the steep bank above the chicane.
+      mapped(6729, 27, -.53, [7, 6], house('cottage', 8, 4.4));
+      return;
+    }
     site(72, 30, [12, 9], house('inn', 17), -.24);
     site(359, 32, [11, 8], house('villa', 12), .56);
     site(845, 26, [11, 8], house('cottage', 15), -.35);
   } else if (trackId === 'monza') {
+    if (track.pit) {
+      site(sample(1874), 0, [5, 21], roggia);
+      site(sample(3607.4), 0, [9, 57], parts => banking(parts, surfaces.venue), -.013);
+      // Set the deck from the road height. The posts extend down to the lower ground.
+      place({ ...land.at(sample(5103), 21), yaw: -3.12 }, [19, 10], parabolica);
+      return;
+    }
     site(241, 0, [5, 21], roggia);
     site(510, 0, [9, 57], parts => banking(parts, surfaces.venue), -.13);
     site(720, 21, [19, 10], parabolica, -.19);
   } else if (trackId === 'donington') {
+    if (track.pit) {
+      site(sample(450), 32, [8, 9], radar);
+      mapped(1395, 31, -2.205, [23, 23], parts => parkBridge(parts, surfaces.venue));
+      site(sample(1455), -35, [27, 16], viewingBank, Math.PI);
+      return;
+    }
     site(426, 35, [8, 9], radar);
     site(634, 29, [23, 23], parts => parkBridge(parts, surfaces.venue), 1.87);
     site(675, -40, null, viewingBank, Math.PI - .12);

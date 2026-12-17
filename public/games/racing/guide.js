@@ -17,7 +17,7 @@ function guideMaterial(length) {
       repeats: { value: Math.round(length / 3) / length },
       origin: { value: 0 }, speed: { value: 0 }, margin: { value: 0 }, barAt: { value: -1 },
       power: { value: colors.power }, coast: { value: colors.coast }, brake: { value: colors.brake },
-      action: { value: colors.coast },
+      action: { value: colors.coast }, cueRange: { value: 8 },
     },
     vertexShader: `
       attribute vec2 limits;
@@ -30,7 +30,7 @@ function guideMaterial(length) {
       }
     `,
     fragmentShader: `
-      uniform float lengthM, repeats, origin, speed, margin, barAt;
+      uniform float lengthM, repeats, origin, speed, margin, barAt, cueRange;
       uniform vec3 power, coast, brake, action;
       varying vec2 path;
       varying vec2 speeds;
@@ -52,8 +52,7 @@ function guideMaterial(length) {
         float ahead = mod(path.y - origin + .5 * lengthM, lengthM) - .5 * lengthM;
         vec3 forecast = mix(coast, power, smoothstep(0., .65, speeds.x - speed - margin));
         forecast = mix(forecast, brake, smoothstep(-.35, .35, speed - speeds.y));
-        float nearM = max(8., .38 * speed);
-        vec3 cue = mix(action, forecast, smoothstep(nearM, nearM + 3., ahead));
+        vec3 cue = mix(action, forecast, smoothstep(cueRange, cueRange + 3., ahead));
         vec3 ink = vec3(.005, .011, .022);
         vec3 color = mix(ink, cue, face);
         float alpha = (.17 + .73 * arrow) * rim;
@@ -134,7 +133,35 @@ export function createGuide(scene, track, line) {
     }
     limits.needsUpdate = true;
   }
-  function update(car, time) {
+  const point = new THREE.Vector3();
+  function visibleRange(camera, cue, index) {
+    // At the inside of a hairpin, all the near arrows can be outside the
+    // windshield. Keep the current pedal cue through the first visible arrow.
+    const near = Math.max(8, .38 * cue.speed);
+    const { position, uv } = geometry.attributes;
+    const length = line.guide.arc[line.N];
+    const count = line.N * rowsPerSegment;
+    camera.updateMatrixWorld();
+    for (let step = -rowsPerSegment; step < count; step++) {
+      const row = (index * rowsPerSegment + step + count) % count;
+      const center = row * offsets.length + 2;
+      let ahead = uv.getY(center) - cue.position;
+      if (ahead < -length / 2) ahead += length;
+      if (ahead > length / 2 || ahead < 2) continue;
+      if (ahead > 40) break;
+      point.fromBufferAttribute(position, center).project(camera);
+      if (point.z < 1 && point.z > -1 && Math.abs(point.x) < .94 && point.y > -.35 && point.y < 1) {
+        return Math.max(near, ahead + 4);
+      }
+    }
+    return 44;
+  }
+  function update(car, time, camera) {
+    mesh.visible = !car.pit;
+    if (car.pit) {
+      previous = null;
+      return null;
+    }
     const cue = readGuidance(line, car, time, previous);
     const u = material.uniforms;
     u.origin.value = cue.position;
@@ -142,6 +169,7 @@ export function createGuide(scene, track, line) {
     u.margin.value = cue.margin;
     u.barAt.value = cue.bar;
     u.action.value = colors[cue.action];
+    u.cueRange.value = visibleRange(camera, cue, car.idx);
     previous = cue;
     return cue;
   }

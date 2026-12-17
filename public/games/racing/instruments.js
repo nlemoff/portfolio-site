@@ -26,7 +26,15 @@ export function createTrackMap(canvas, track) {
   base.strokeStyle = '#f5f8ff';
   base.stroke();
 
-  // Align the checkered stripe with the start line.
+  if (track.pit) {
+    base.beginPath();
+    for (const row of track.pit.rows) base.lineTo(mapX(row.x), mapY(row.y));
+    base.lineWidth = 4;
+    base.strokeStyle = '#ffcc42';
+    base.stroke();
+  }
+
+  // Align the checkered stripe with the timing line.
   base.translate(mapX(X[0]), mapY(Y[0]));
   base.rotate(-Math.atan2(track.TY[0], track.TX[0]));
   base.fillStyle = '#080f1b';

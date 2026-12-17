@@ -13,20 +13,21 @@ export function roadProfile(track) {
   function sample(car, g) {
     const f = car.s / ds;
     const i = Math.floor(f), a = (i + N) % N, b = (a + 1) % N, t = f - i;
-    const x = TX[a] + (TX[b] - TX[a]) * t, y = TY[a] + (TY[b] - TY[a]) * t;
+    const x = car.pit ? car.pit.ny : TX[a] + (TX[b] - TX[a]) * t;
+    const y = car.pit ? -car.pit.nx : TY[a] + (TY[b] - TY[a]) * t;
     const norm = 1 / Math.sqrt(x * x + y * y);
     road.x = x * norm;
     road.y = y * norm;
     const c = Math.cos(car.psi), s = Math.sin(car.psi);
     const alongX = road.x * c + road.y * s, alongY = road.y * c - road.x * s;
     const speed = car.vx * alongX + car.vy * alongY;
-    const grade = HD[a] + (HD[b] - HD[a]) * t;
+    const grade = car.pit?.grade ?? HD[a] + (HD[b] - HD[a]) * t;
     road.cosine = 1 / Math.sqrt(1 + grade * grade);
     const gravity = -g * grade * road.cosine;
     road.gravityX = gravity * alongX;
     road.gravityY = gravity * alongY;
     // A dip increases the normal force. A crest decreases it.
-    road.normal = g * road.cosine + speed * speed * (curvature[a] + (curvature[b] - curvature[a]) * t);
+    road.normal = g * road.cosine + speed * speed * (car.pit?.curvature ?? curvature[a] + (curvature[b] - curvature[a]) * t);
     return road;
   }
   return { sample, cosine, curvature };
@@ -141,7 +142,7 @@ function addWheelSurface(cells, layer) {
 
 function indexWheelSurfaces(scene) {
   const cells = new Map();
-  const materials = { Asphalt: 'road', Shoulder: 'road', Curb: 'curb', Apron: 'apron', Verge: 'grass' };
+  const materials = { Asphalt: 'road', 'Pit lane': 'road', Shoulder: 'road', Curb: 'curb', Apron: 'apron', Verge: 'grass' };
   for (const [name, surface] of Object.entries(materials)) {
     const geometry = scene.getObjectByName(name)?.geometry;
     if (!geometry) continue;
@@ -205,6 +206,7 @@ export function surfaceHeight(circuit, projection, x, y) {
     const height = wheelContact(circuit.scene, x, -y).height;
     if (height > -Infinity) return height;
   }
+  if (projection.pit) return projection.pit.h + .02;
   const { track, halfWidth, kerbWidth, trackH, curb } = circuit;
   const { s, d, i0, t } = projection;
   const h = trackH(s);

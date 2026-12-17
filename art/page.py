@@ -725,7 +725,8 @@ function fmtLap(s){
 var previousScores;
 function readScores(){
   var prefs = ls('nl-racing-ampere-v1-prefs') || {};
-  var track = prefs.track && prefs.track !== 'ridge' ? prefs.track + ':' : '';
+  var mapped = prefs.layout !== 'legacy' && ['spa', 'monza', 'donington'].includes(prefs.track);
+  var track = prefs.track && prefs.track !== 'ridge' ? prefs.track + (mapped ? '-mapped:' : ':') : '';
   var prefix = prefs.handling === 'simulation' ? 'nl-racing-feb-v2:' : 'nl-racing-feb-v1:';
   if (prefs.handling === 'damp') prefix = 'nl-racing-feb-v2:damp:';
   var raceKey = prefix + track + (prefs.car || 'sn3');

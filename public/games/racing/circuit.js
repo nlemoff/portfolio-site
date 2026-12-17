@@ -22,6 +22,7 @@ export function terrainQueries(track, trackId) {
   const relief = { ridge: .66, michigan: .035, monza: .32, donington: .51, spa: 1.21 }[trackId];
   function height(x, y, near = nearest(x, y)) {
     if (near.d <= 18) return near.h - .26;
+    if (track.terrainHeight) return mix(near.h - .26, track.terrainHeight(x, y), smooth(near.d, 19, 50));
     const r = Math.hypot(x, y);
     const foothills = 9 * Math.sin(.015 * x + 1.3) * Math.cos(.018 * y) + 5 * Math.sin(.039 * x - .023 * y);
     let peaks = 0;
@@ -41,7 +42,8 @@ export function terrainQueries(track, trackId) {
   const spacing = 3;
   function axis(points) {
     const inner = Math.ceil((Math.max(Math.max(...points), -Math.min(...points)) + 54) / spacing);
-    const outer = 15, half = inner + Math.ceil((720 - inner * spacing) / outer);
+    const horizon = track.extent ? track.extent + 260 : 720;
+    const outer = 15, half = inner + Math.ceil((horizon - inner * spacing) / outer);
     return {
       count: 2 * half, inner,
       meters(i) {
@@ -83,6 +85,18 @@ export function terrainQueries(track, trackId) {
       if (Math.abs(along) > 57 + spacing || Math.abs(across) > 32 + spacing) continue;
       const grade = H[0] + along * track.HD[0];
       position.setY(i, Math.min(position.getY(i), grade - .18));
+    }
+  }
+  if (track.pit) {
+    // Pit garages can be several meters below the circuit at the same station.
+    const pit = track.pit;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), y = -position.getZ(i);
+      const place = pit.building(x, y, spacing);
+      const lane = pit.project(x, y, spacing + 2);
+      if (!place && !lane) continue;
+      const base = place === 'garage' ? pit.heightAtForward(x - X[0]) : lane?.h ?? nearest(x, y).h;
+      position.setY(i, Math.min(position.getY(i), base - .55));
     }
   }
   function groundHeight(x, y) {
@@ -178,7 +192,7 @@ export function terrainQueries(track, trackId) {
     }
     return { aboveGround, hides };
   }
-  return { nearest, height, at, groundHeight, createHillTest, terrain, wallAt, bankAt };
+  return { track, nearest, height, at, groundHeight, createHillTest, terrain, wallAt, bankAt };
 }
 
 function grassPatch(x, y) {
@@ -492,7 +506,8 @@ const rubberShader = `
   }
 `;
 
-function asphaltMaterial(surfaces, width, length, gridLength, wear) {
+function asphaltMaterial(surfaces, width, track, wear) {
+  const { L: length, pit, startM = 0 } = track;
   // The first UV coordinate is the lateral distance in meters. The second is the lap distance.
   const tile = Math.round(length / 3.7) / length;
   surfaces.asphalt.repeat.set(tile, tile);
@@ -501,18 +516,25 @@ function asphaltMaterial(surfaces, width, length, gridLength, wear) {
     map: surfaces.asphalt, normalMap: surfaces.normal, normalScale: new THREE.Vector2(1.65, 1.65), vertexColors: true,
   });
   material.addEventListener('dispose', () => wear.dispose());
+  if (pit) material.defines.PIT_LANE = 1;
   material.customProgramCacheKey = () => 'asphalt';
   material.onBeforeCompile = shader => {
     shader.uniforms.wearMap = { value: wear };
     shader.uniforms.width = { value: width };
     shader.uniforms.lapLength = { value: length };
-    shader.uniforms.gridLength = { value: gridLength };
+    shader.uniforms.gridLength = { value: startM - track.gridK * track.ds + 3 };
+    if (pit) {
+      shader.uniforms.pitLines = { value: new THREE.Vector4(pit.entry, pit.exit, pit.finish, startM) };
+    }
     shader.vertexShader = 'attribute vec2 groove; varying vec4 road;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n road = vec4(uv, groove);'
     );
     shader.fragmentShader = rubberShader + `
       varying vec4 road;
       uniform float width, gridLength;
+      #ifdef PIT_LANE
+        uniform vec4 pitLines;
+      #endif
       float paint(float d, float size, float filterWidth) {
         float coverage = 1. - smoothstep(abs(size - filterWidth), size + filterWidth, abs(d));
         return coverage * min(1., size / filterWidth);
@@ -541,6 +563,21 @@ function asphaltMaterial(surfaces, width, length, gridLength, wear) {
         diffuseColor.rgb *= 1. - .74 * checks;
         line = max(line, max(checker * checks, paint(start - .73, .041, aa.y)));
       }
+      #ifdef PIT_LANE
+        if (s > lapLength + 1.) {
+          float at = s - lapLength - 2.;
+          float limit = min(abs(at - pitLines.x), abs(at - pitLines.y));
+          line = max(paint(abs(x) - 1.78, .065, aa.x), paint(limit, .12, aa.y));
+          float bay = abs(mod(at - pitLines.z, 8.) - 4.);
+          gridMark = paint(x - 2.03, .051, aa.x);
+          if (at > pitLines.x && at < pitLines.y && x > 2.) {
+            gridMark = max(gridMark, paint(bay, .044, aa.y));
+          }
+        } else {
+          before = mod(before + pitLines.w, lapLength);
+          line = max(line, paint(min(before, lapLength - before), .11, aa.y));
+        }
+      #endif
       // Alternating two-car grid slots. Fade the paint at the edges and let the grain show through.
       if (before > 1. && before < gridLength && margin > .38) {
         float u = abs(x) - width * .46;
@@ -624,12 +661,96 @@ function pavement({ scene, track: t, halfWidth, rubber, surfaces, contact, arcs 
     if (k) road.connect(spans + 1);
   }
   const geometry = road.geometry();
-  const asphalt = asphaltMaterial(surfaces, halfWidth, t.L, -t.gridK * t.ds + 3, rubber.map);
+  const asphalt = asphaltMaterial(surfaces, halfWidth, t, rubber.map);
   const mesh = new THREE.Mesh(geometry, receiveContact(asphalt, contact));
   mesh.name = 'Asphalt';
   mesh.receiveShadow = true;
   mesh.renderOrder = -2;
   scene.add(mesh);
+  if (t.pit) {
+    const lane = new THREE.Mesh(pitPavement(t, geometry, spans), mesh.material);
+    lane.name = 'Pit lane';
+    lane.receiveShadow = true;
+    lane.renderOrder = -2;
+    scene.add(lane);
+  }
+}
+
+// Each junction follows the exact outer vertices of the asphalt. The two
+// edges have different lengths and sample counts on the inside of a turn.
+function pitPavement(t, road, spans) {
+  const { pit } = t, { side, rows, boundaries } = pit;
+  const inner = boundaries[1].points;
+  // Continue the asphalt under the garage sill. The doors follow a straight
+  // facade, while the pit lane curves past the ends of the building.
+  const outer = boundaries[0].points.map((p, i) => {
+    if (!rows[i].apron) return p;
+    const d = side * .5 * rows[i].apron;
+    return { x: p.x + d * rows[i].nx, y: p.y + d * rows[i].ny, h: p.h };
+  });
+  const first = rows.findIndex(row => row.separate);
+  const last = rows.findLastIndex(row => row.separate);
+  const lane = strip({ faces: upperFaces });
+  const tint = new THREE.Color();
+  const groove = [];
+  const width = 8;
+  function section(a, b, index) {
+    const k = Math.min(rows.length - 2, Math.floor(index)), u = index - k;
+    const from = rows[k], to = rows[k + 1];
+    const s = mix(from.s, to.s, u);
+    const x = mix(from.x, to.x, u), y = mix(from.y, to.y, u);
+    const nx = mix(from.nx, to.nx, u), ny = mix(from.ny, to.ny, u);
+    for (let j = 0; j <= width; j++) {
+      const px = mix(a.x, b.x, j / width), py = mix(a.y, b.y, j / width);
+      const d = side * ((px - x) * nx + (py - y) * ny);
+      const shade = .92 + .09 * Math.sin(.13 * s - .22 * d);
+      // Reserve the interval after the lap for the pit stripes and water paths.
+      lane.vertex(px, mix(a.h, b.h, j / width) + .02, -py, d, t.L + 2 + s, tint.setScalar(shade));
+      groove.push(d, .36);
+    }
+    if (index > 0) lane.connect(width + 1, -side);
+  }
+  function roadEdge(start, end) {
+    const { position, uv } = road.attributes;
+    const points = [];
+    for (let i = side > 0 ? 0 : spans; i < position.count; i += spans + 1) {
+      const s = uv.getY(i);
+      if (s >= start * t.ds - .001 && s <= end * t.ds + .001) {
+        points.push({ x: position.getX(i), y: -position.getZ(i), h: position.getY(i) - .02 });
+      }
+    }
+    return points;
+  }
+  function join(points, start, end) {
+    const distances = [0];
+    for (let j = 1; j < points.length; j++) {
+      const a = points[j - 1], b = points[j];
+      distances.push(distances[j - 1] + Math.hypot(a.x - b.x, a.y - b.y));
+    }
+    const scale = (end - start) / distances.at(-1);
+    const at = distances.map(d => start + d * scale);
+    let j = 1;
+    for (let i = start; i <= end; i++) {
+      if (i === start && i > 0) continue;
+      while (at[j] < i - .00001) {
+        const k = Math.floor(at[j]);
+        section(points[j], interpolate(outer[k], outer[k + 1], at[j] - k), at[j]);
+        j++;
+      }
+      const a = interpolate(points[j - 1], points[j], (i - at[j - 1]) / (at[j] - at[j - 1]));
+      section(a, outer[i], i);
+      if (at[j] <= i + .00001) j++;
+    }
+  }
+  function interpolate(a, b, f) {
+    return { x: mix(a.x, b.x, f), y: mix(a.y, b.y, f), h: mix(a.h, b.h, f) };
+  }
+  join([...roadEdge(pit.start, pit.first), inner[0], inner[1]], 0, first);
+  for (let i = first + 1; i <= last; i++) section(inner[1 + i - first], outer[i], i);
+  join([inner.at(-2), inner.at(-1), ...roadEdge(pit.last, pit.end)], last, rows.length - 1);
+  const geometry = lane.geometry();
+  geometry.setAttribute('groove', new THREE.Float32BufferAttribute(groove, 2));
+  return geometry;
 }
 
 // Let tire scuffs cross the joints between the painted curb panels.
@@ -826,6 +947,7 @@ function edges(circuit) {
     let previous;
     for (let k = 0; k <= t.N; k++) {
       const i = k % t.N, wall = wallAt(i, side);
+      const gate = t.pit?.side === side && k > 0 && t.pit.open[k - 1];
       const edge = halfWidth + .35 * scales[i];
       const shade = .96 + .07 * Math.sin(i * .4) + .09 * Math.sin(i * .095);
       // Keep a continuous strip of worn earth across one or two missing curb samples.
@@ -833,7 +955,7 @@ function edges(circuit) {
       const nextCurb = t.kerb[(i + 1) % t.N];
       const drain = !t.kerb[i] && previousCurb && (nextCurb || t.kerb[(i + 2) % t.N]);
       const gap = drain || (nextCurb && t.kerb[(i + t.N - 2) % t.N]);
-      if (drain && k < t.N) addDrain(grates ??= strip(), t, i, halfWidth, side);
+      if (drain && !gate && k < t.N) addDrain(grates ??= strip(), t, i, halfWidth, side);
       const paved = t.kerb[i] || gap ? halfWidth + (kerbWidth + apronWidth(circuit, i, side)) * scales[i] : edge;
       const traffic = smooth(side * rubber.offset[i], halfWidth * .31, halfWidth - .78);
       const wear = (.11 + .43 * traffic) * (1 + .32 * Math.sin(i * .49 + side) + .24 * Math.sin(i * 1.3));
@@ -862,7 +984,7 @@ function edges(circuit) {
       }
       // Map the material in vertical meters where a bank needs a retaining wall.
       const section = { i, u: k * t.ds / 3, lip, bank, bottom, steep };
-      if (k && (steep || previous.steep)) {
+      if (k && !gate && (steep || previous.steep)) {
         verge.connect(vergeRows.length, -side, 4);
         for (const row of [previous, section]) {
           const y = outerBank.H[row.i], textureHeight = 3 * concretePanels;
@@ -872,13 +994,14 @@ function edges(circuit) {
         }
         retaining.connect(3, -side);
         hasWall = true;
-      } else if (k) verge.connect(vergeRows.length, -side);
+      } else if (k && !gate) verge.connect(vergeRows.length, -side);
       previous = section;
       for (const d of [halfWidth, edge]) {
         const dirt = d === edge ? .51 + .14 * Math.sin(i * .73 + side) : .91;
         tint.copy(stone).multiplyScalar(dirt * shade);
         shoulder.point(t, i, side * d, d === edge ? .009 + riseAt(i, d) : .02, d / 2, k / concretePanels, tint);
       }
+      if (gate) continue;
       if (k) shoulder.connect(2, -side);
       if (!k || !t.kerb[k - 1] || !t.kerb[i]) continue;
       const color = palette[(k - 1) % palette.length];
@@ -1161,19 +1284,21 @@ function courseCones(scene, positions) {
 function barrierSections(t, side, wallAt, trackId) {
   const outside = i => -side * t.K[(i + t.N) % t.N] > 1 / 70;
   const sections = t.edges.samples[side].map(k => {
-    const start = Math.min(k, t.N - k) * t.ds < 72;
+    const pitSide = t.pit?.side === side;
+    const open = pitSide && t.pit.open[k];
+    const start = pitSide ? !!t.pit.separator[k] : Math.min(k, t.N - k) * t.ds < 72;
     let fence = start;
     for (let i = k - 4; !fence && i <= k + 4; i++) fence = outside(i);
     const normal = new THREE.Vector3(side * t.NX[k], 0, -side * t.NY[k]);
     const width = wallAt(k, side);
     const base = new THREE.Vector3(t.X[k], t.H[k], -t.Y[k]).addScaledVector(normal, width);
-    return { k, start, wall: start || outside(k), fence: trackId !== 'michigan' && fence, base, normal, width };
+    return { k, start, open, wall: open || start || outside(k), fence: !open && trackId !== 'michigan' && fence, base, normal, width };
   });
   let distance = 0;
   for (let i = 0; i < sections.length; i++) {
     const a = sections[i], b = sections[(i + 1) % sections.length];
     // Two adjacent turns can leave one open panel between their fences.
-    if (b.fence && sections[(i + sections.length - 1) % sections.length].fence) a.fence = true;
+    if (!a.open && b.fence && sections[(i + sections.length - 1) % sections.length].fence) a.fence = true;
     a.distance = distance;
     a.length = a.base.distanceTo(b.base);
     distance += a.length;
@@ -1299,6 +1424,27 @@ function steelRails(rails, sections, repeats, track, side, height) {
   }
 }
 
+function laneWalls(track, concrete, wall, sill) {
+  for (const { side, points } of track.pit.boundaries) {
+    const panels = points.map((p, i) => {
+      const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)];
+      const normal = new THREE.Vector3(a.y - b.y, 0, a.x - b.x).normalize().multiplyScalar(side);
+      return { base: new THREE.Vector3(p.x, p.h, -p.y), normal };
+    });
+    let distance = 0;
+    for (let i = 0; i + 1 < panels.length; i++) {
+      const a = panels[i], b = panels[i + 1];
+      a.length = a.base.distanceTo(b.base);
+      a.distance = distance;
+      const low = points[i].apron && points[i + 1].apron;
+      const start = i === 0 || points[i].apron !== points[i - 1].apron || points[i].apron !== points[i + 1].apron;
+      const end = i === panels.length - 2 || points[i].apron !== points[i + 1].apron || points[i + 1].apron !== points[i + 2].apron;
+      (low ? sill : wall).add(a, b, side, concrete, start, end);
+      distance += a.length;
+    }
+  }
+}
+
 function barriers({ scene, track: t, trackId, wallAt, halfWidth, kerbWidth, surfaces }) {
   const rails = strip(), fences = strip(), posts = [], cones = [];
   const colors = finish[trackId].curb.map(color => new THREE.Color(color));
@@ -1313,6 +1459,7 @@ function barriers({ scene, track: t, trackId, wallAt, halfWidth, kerbWidth, surf
     steelRails(rails, sections, repeats, t, side, h);
     for (let q = 0; q < sections.length; q++) {
       const panel = sections[q], previous = sections[(q + sections.length - 1) % sections.length];
+      if (panel.open) continue;
       const { k, start, fence, wall, distance, length } = panel;
       const next = sections[(q + 1) % sections.length];
       if (trackId === 'michigan' && k % (t.kerb[k] ? 3 : 5) === 0) {
@@ -1332,6 +1479,11 @@ function barriers({ scene, track: t, trackId, wallAt, halfWidth, kerbWidth, surf
       }
       fences.connect(3, -side);
     }
+  }
+  if (t.pit) {
+    const sill = wallBlocks(.16, { length: 2, radius: .015, scanSize: 1.805, depth: .26 });
+    laneWalls(t, concrete, pit, sill);
+    add('Pit curb', sill, wallMaterial(surfaces.concrete, .0023), true);
   }
   function add(name, buffer, material, shadow) {
     const mesh = new THREE.Mesh(buffer.geometry(), material);

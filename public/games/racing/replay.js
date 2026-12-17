@@ -209,7 +209,8 @@ export function createReplay(ghost, vehicle, project, { road, air }) {
     const sample = frameAt(ghost, seconds, duration);
     Object.assign(car, position(ghost, sample));
     const hint = Math.abs(seconds - lastTime) > .25 ? -1 : car.idx;
-    const { idx, s, d } = project(car.x, car.y, hint, 12);
+    const { idx, s, d, pit } = project(car.x, car.y, hint, 12);
+    car.pit = pit;
     car.idx = idx;
     car.s = s;
     car.d = d;

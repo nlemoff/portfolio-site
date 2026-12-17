@@ -1,5 +1,28 @@
 # Time Trial assets
 
+## Mapped layouts
+
+The [route database](./courses.js) contains the scaled track, pit lane, and terrain samples for the three mapped layouts.
+The route data are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+The source routes are [Spa](https://www.openstreetmap.org/relation/284560), [Monza](https://www.openstreetmap.org/relation/284565), and [Donington](https://www.openstreetmap.org/relation/51165).
+
+The game scales the horizontal distances and heights to keep the short laps.
+It smooths the centerlines and makes room for the cars at the tightest turns and pit walls.
+The game uses terrain samples to estimate the road grades. It filters local noise and corrects two crossings at Monza.
+The data do not specify pavement camber.
+
+* Spa uses [Relief de la Wallonie – Modèle Numérique de Terrain (MNT) 2021-2022](https://geoportail.wallonie.be/catalogue/a004e570-99d6-4fe5-b83d-49b774409278.html).
+  Service public de Wallonie (SPW), January 23, 2024. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+* Monza uses [5m Resolution Digital Terrain Model for Italy, version 1.3](https://doi.org/10.5281/zenodo.24009736).
+  Mario Panza, Marina Muto, Mauro Rossi, Massimiliano Alvioli, Giulio Iovine, and Ivan Marchesini, GEO-CNR, 2026.
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+* Donington uses the [1 m LIDAR Composite Digital Terrain Model](https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc).
+  © Environment Agency copyright and/or database right 2022. All rights reserved.
+  Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+  [Rebalance Earth](https://source.coop/rebalance-earth/ea-dem) converted the data to Cloud Optimized GeoTIFF.
+
+## Materials and skies
+
 The circuit uses [CC0 assets from Poly Haven](https://polyhaven.com/license).
 The sky textures contain the upper part of each panorama.
 The reflection maps use the full panoramas. The renderer restores their light levels.

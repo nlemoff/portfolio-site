@@ -63,7 +63,7 @@ export function createRaceCamera(camera, track, project, trackH) {
     const rise = Math.sqrt(Math.max(0, lens.radius * lens.radius - range * range));
     const height = lens.elevation < 0 && range > lens.radius * .99 ? -rise : rise;
     const road = project(x, y, car.idx, 10);
-    camera.position.set(x, Math.max(trackH(road.s) + .18, target.y + height), -y);
+    camera.position.set(x, Math.max((road.pit?.h ?? trackH(road.s)) + .18, target.y + height), -y);
     camera.lookAt(target);
     // Move the aim in the image plane without moving the camera through a barrier.
     if (lens.panX || lens.panY) {
@@ -94,7 +94,7 @@ export function createRaceCamera(camera, track, project, trackH) {
     const lift = Math.sqrt(height * height + distance * distance - extension * extension);
     const x = car.x + dx * extension, y = car.y + dy * extension;
     const road = project(x, y, car.idx, 8);
-    const rise = clamp(trackH(road.s) - ground, -.16 * extension, .16 * extension);
+    const rise = clamp((road.pit?.h ?? trackH(road.s)) - ground, -.16 * extension, .16 * extension);
     grade = reset ? rise : lerp(grade, rise, 1 - Math.exp(-dt * 15));
     camera.position.set(x, ground + lift + grade + bump * .045, -y);
 
@@ -117,7 +117,7 @@ export function createRaceCamera(camera, track, project, trackH) {
     const road = project(x, y, car.idx, 8);
     const height = 1.33 - .68 * Math.cos(time * .54);
     const lift = Math.sqrt(height * height + distance * distance - extension * extension);
-    camera.position.set(x, trackH(road.s) + lift, -y);
+    camera.position.set(x, (road.pit?.h ?? trackH(road.s)) + lift, -y);
     target.copy(model.g.position);
     target.y += .59;
     camera.lookAt(target);
@@ -249,7 +249,7 @@ export function createRaceCamera(camera, track, project, trackH) {
       camera.near = near;
       camera.updateProjectionMatrix();
     }
-    if (chaseView) chase(G, car, car3.ride?.roadHeight ?? trackH(car.s), reset, dt, bump);
+    if (chaseView) chase(G, car, car3.ride?.roadHeight ?? car.pit?.h ?? trackH(car.s), reset, dt, bump);
     else onboard(car3.body, bump, head);
     G.camPos.copy(camera.position);
   };

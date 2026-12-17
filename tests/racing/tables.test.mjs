@@ -33,9 +33,12 @@ test('The flat road simulation reproduces an envelope without a saved table', ()
 
 test('Each circuit uses its saved racing line', () => {
   const model = createModel({ lineOffsets });
-  assert.deepEqual(Object.keys(lineOffsets), model.TRACK_IDS);
-  for (const track of model.TRACK_IDS) {
-    model.loadLayout(track);
+  const mapped = ['spa-mapped', 'monza-mapped', 'donington-mapped'];
+  assert.deepEqual(Object.keys(lineOffsets), [...model.TRACK_IDS, ...mapped]);
+  for (const track of Object.keys(lineOffsets)) {
+    model.prefs.layout = mapped.includes(track) ? 'mapped' : 'legacy';
+    model.loadLayout(track.split('-')[0]);
+    assert.equal(model.track.key, track);
     const line = model.buildRacingLine();
     assert.ok(line.n === lineOffsets[track], track);
     assert.equal(line.n.length, line.N);
