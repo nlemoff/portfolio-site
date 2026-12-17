@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { canvasTex, randomSequence } from './graphics.js';
 import { updateIndexedNormals } from './geometry.js';
 
@@ -11,6 +11,10 @@ const lots = [
 const pad = { x: 271.5, z: 0, yaw: -Math.PI / 2, height: .22, width: 54, depth: 33, paint: [220, 510, 8] };
 const slope = .004;
 const mapWidth = 1024, mapHeight = 648;
+const tentScale = index => [.77, .94, .86][index % 3];
+const postOffset = index => 3.11 * tentScale(index) - .12;
+const cartOffset = index => index % 4 ? -1.41 : 1.41;
+const desk = { width: 2.4, depth: .68, center: .86, top: .78 };
 
 // The boundaries follow the three-meter terrain grid beyond the rails.
 function prepareLot({ terrain }, clearings, lot) {
@@ -85,7 +89,7 @@ function markings() {
         line(x, y, x + .2 * random(), y + 2 * random());
       }
     }
-    // Keep a contact shadow when a trailer is beyond the live shadow map.
+    // Keep soft shadows beyond the range of the live shadow map.
     function shade(x, z, width, depth, color) {
       c.save();
       c.translate(x, z);
@@ -96,6 +100,21 @@ function markings() {
       c.fillStyle = gradient;
       c.fillRect(-1, -1, 2, 2);
       c.restore();
+    }
+    function tentShade(x, z, index) {
+      const r = postOffset(index);
+      shade(x, z, r * 1.66, r * 1.56, '#25263477');
+      for (const dx of [-r, r]) for (const dz of [-r, r]) {
+        shade(x + dx, z + dz, .45, .45, '#14151ed9');
+      }
+      if (index % 3) shade(x, z - r, r * 1.25, .55, '#22233186');
+      if (index % 2) {
+        for (const dx of [-.46, .46]) shade(x + dx, z, .65, .56, '#171725ad');
+        for (const dx of [-.78, 0, .78]) shade(x + dx, z + desk.center, .97, .76, '#171725cd');
+      } else {
+        shade(x + cartOffset(index), z - .63, .87, .72, '#171725d9');
+        for (const dx of [-.94, .94]) shade(x + dx, z + desk.center, .3, .56, '#171725bb');
+      }
     }
     let team = 0;
     for (const lot of lots) {
@@ -121,15 +140,15 @@ function markings() {
           c.bezierCurveTo(bend, y + side, x + side * dir, y - 2, x + side * dir, stop);
           c.stroke();
         }
-        shade(x, .95 + team % 3, 4, 3.8, '#2928335c');
+        tentShade(x, .95 + team % 3, team);
         if (team % 2 === 0) shade(x, -7.35, 2.12, 5.2, '#17151ea1');
         team++;
       }
       c.restore();
     }
     concrete(pad, '#868581');
-    shade(-22.8, -9, 4, 3.8, '#2928335c');
-    shade(22.8, 8.75, 4, 3.8, '#2928335c');
+    tentShade(-22.8, -9, team);
+    tentShade(22.8, 8.75, team + 1);
     for (const sign of [-1, 1]) {
       const center = sign * 9.125;
       for (let i = 0; i < 36; i++) {
@@ -206,7 +225,7 @@ function equipment(map = null) {
     world.multiplyMatrices(base, part.matrix);
     normalMatrix.getNormalMatrix(world);
     const start = vertices.length / 3;
-    const { position, normal, uv } = geometry.attributes;
+    const { position, normal, uv, shade } = geometry.attributes;
     if (map) coordinates.push(...uv.array);
     tint.setHex(color);
     for (let i = 0; i < position.count; i++) {
@@ -214,7 +233,8 @@ function equipment(map = null) {
       vertices.push(point.x, point.y, point.z);
       point.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
       normals.push(point.x, point.y, point.z);
-      colors.push(Math.round(tint.r * 255), Math.round(tint.g * 255), Math.round(tint.b * 255));
+      const light = shade ? 255 * shade.getX(i) : 255;
+      colors.push(Math.round(tint.r * light), Math.round(tint.g * light), Math.round(tint.b * light));
     }
     const index = geometry.index;
     for (let i = 0; i < (index?.count ?? position.count); i++) indices.push(start + (index ? index.getX(i) : i));
@@ -297,6 +317,7 @@ function trailer({ box, beam, place }, parts, x, color, index) {
 function tentWall() {
   const wall = new THREE.PlaneGeometry(1, 1, 24, 10);
   const { position, uv } = wall.attributes;
+  const shade = new Float32Array(position.count);
   for (let i = 0; i < position.count; i++) {
     const u = uv.getX(i), v = uv.getY(i);
     // The top rail and the end posts hold the panel. The lower hem can move.
@@ -304,13 +325,60 @@ function tentWall() {
     const fold = Math.sin(31 * u - 3 * v) + .45 * Math.sin(56 * u + v);
     position.setZ(i, -free * (.085 + .045 * fold));
     position.setY(i, v - .5 + .007 * free * fold);
+    // Daylight reaches the sides. The roof blocks most of the sky near the rail.
+    shade[i] = (.81 - .46 * v) * (.68 + .32 * (2 * u - 1) ** 2);
   }
+  wall.setAttribute('shade', new THREE.BufferAttribute(shade, 1));
   wall.computeVertexNormals();
   return wall;
 }
 
-function canopy({ box, beam, fabric, roof, wall }, x, z, color, index) {
-  const scale = [.77, .94, .86][index % 3], half = 3.11 * scale, r = half - .12;
+// One piece wraps around both corners. The open back leaves room for the crew's legs.
+function tableSkirt(heights) {
+  const skirt = new THREE.PlaneGeometry(1, 1, 40, heights.length - 1);
+  const { position, uv } = skirt.attributes;
+  const shade = new Float32Array(position.count);
+  for (let i = 0; i < position.count; i++) {
+    const column = i % 41 - 20, y = heights[Math.floor(i / 41)];
+    const side = Math.max(0, Math.abs(column) - 12) / 8;
+    const drop = 1 - y / desk.top;
+    const fold = Math.sin(1.31 * column + drop) + .51 * Math.cos(2.13 * column - drop);
+    const flare = -.004 + drop * (.04 + .021 * fold);
+    const x = THREE.MathUtils.clamp(column / 12, -1, 1) * (desk.width / 2 + flare);
+    const z = (.5 - side) * desk.depth + flare;
+    position.setXYZ(i, x, y + .009 * drop * fold, z);
+    uv.setY(i, y / desk.top);
+    shade[i] = .88 - .40 * drop ** 3 + .07 * fold;
+  }
+  skirt.setAttribute('shade', new THREE.BufferAttribute(shade, 1));
+  skirt.computeVertexNormals();
+  return skirt;
+}
+
+function worktable({ box, beam, place, fabric, skirt, hem, lid }, x, z, index) {
+  const center = z + desk.center, top = desk.top;
+  box(0xb3b2ab, [x, top - .03, center], [desk.width, .06, desk.depth]);
+  for (const side of [-1, 1]) {
+    const leg = x + .94 * side;
+    for (const end of [-.25, .25]) beam(steel, [leg, 0, center + end], [leg, top - .05, center - end], .04);
+  }
+  if (index % 2) {
+    fabric.place(skirt, teams[index % teams.length], [x, 0, center], [1, 1, 1]);
+    fabric.place(hem, 0xbec9cc, [x, 0, center], [1, 1, 1]);
+    const laptop = x + (index % 4 === 1 ? -.46 : .46);
+    box(black, [laptop, top + .012, center - .08], [.37, .024, .25]);
+    place(lid, 0x414954, [laptop, top + .136, center + .061], [1, 1, 1]);
+  } else {
+    const kit = x + .59 * Math.sign(cartOffset(index));
+    box(black, [kit, top + .092, center], [.52, .184, .32]);
+    box(teams[index % teams.length], [kit, top + .21, center], [.53, .06, .33]);
+    for (const dx of [-.17, .17]) box(alloy, [kit + dx, top + .15, center + .17], [.04, .081, .016]);
+  }
+}
+
+function canopy(tent, x, z, color, index) {
+  const { box, beam, fabric, roof, wall } = tent;
+  const scale = tentScale(index), r = postOffset(index);
   const eave = 2.62 + .08 * (index % 4);
   fabric.place(roof, color, [x, eave, z], [scale, scale, scale]);
   box(color, [x, eave + 1.65 * scale, z], [.14, .13, .14]);
@@ -327,13 +395,9 @@ function canopy({ box, beam, fabric, roof, wall }, x, z, color, index) {
       beam(alloy, [u, eave - .65, v], [u, eave - .09, v - end * .71], .038);
       beam(alloy, [u, eave - .08, v], [x, eave + 1.65 * scale - .10, z], .043);
     }
-    box(steel, [x + .94 * side, .42, z + .81], [.075, .84, .52]);
   }
-  box(0xa1a09a, [x, .845, z + .81], [2.39, .072, .64]);
+  worktable(tent, x, z, index);
   if (index % 2) {
-    // The cloth covers the lower half of the seated crew.
-    box(index % 3 ? color : steel, [x, .43, z + .73], [2.34, .82, .75]);
-    box(white, [x, .66, z + 1.11], [2.34, .058, .022]);
     for (const dx of [-.46, .46]) {
       box(black, [x + dx, .393, z], [.46, .05, .41]);
       box(black, [x + dx, .64, z - .207], [.46, .46, .05]);
@@ -343,7 +407,7 @@ function canopy({ box, beam, fabric, roof, wall }, x, z, color, index) {
       }
     }
   } else {
-    const cart = x + (index % 4 ? -1.41 : 1.41);
+    const cart = x + cartOffset(index);
     box(black, [cart, .53, z - .63], [.85, 1.06, .7]);
     box(alloy, [cart, 1.09, z - .63], [.89, .06, .72]);
     for (let row = 0; row < 5; row++) box(steel, [cart, .27 + row * .16, z - .27], [.77, .028, .04]);
@@ -382,7 +446,9 @@ function practiceCones(scene, matrix) {
 export function buildMichiganEvent({ scene, surfaces }, venue) {
   const paving = apron(surfaces), kit = equipment(), parts = trailerParts();
   const fabric = equipment(surfaces.venue);
-  const tent = { box: kit.box, beam: kit.beam, fabric, roof: venue.roof, wall: tentWall() };
+  const tent = { box: kit.box, beam: kit.beam, place: kit.place, fabric, roof: venue.roof, wall: tentWall(),
+    skirt: tableSkirt([.75, .68, .46, .24, .093]), hem: tableSkirt([.093, .047]),
+    lid: new THREE.BoxGeometry(.37, .235, .018).rotateX(.24) };
   function prepare(lot) {
     const base = placement(lot);
     paving.add(lot, base);
