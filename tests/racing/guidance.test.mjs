@@ -89,6 +89,17 @@ test('The SN5 can coast into the Michigan hairpin without a second brake request
   assert.equal(readGuidance(run.line, run.car, 0).action, 'brake');
 });
 
+test('The wet Michigan guide avoids a short throttle request before the next brake point', () => {
+  const run = setup('michigan', 'mapped', 'damp');
+  setPosition(run, 57, 29);
+  const { line, car } = run;
+  const cue = readGuidance(line, car, 1, { action: 'coast', since: 0 });
+  assert.ok(cue.bar > 0 && cue.bar < 2 * car.vx);
+  assert.equal(cue.action, 'coast');
+  car.vx = 4;
+  assert.equal(readGuidance(line, car, 2, cue).action, 'power');
+});
+
 test('A fast kink at Donington does not hide the slower turn that requires the brakes', () => {
   const run = setup('donington', 'mapped');
   setPosition(run, 360, 118);
@@ -187,6 +198,94 @@ test('A driver can move off the grass after the rear wheels regain grip', () => 
   assert.equal(readGuidance(line, car, .5).reason, 'Grass');
   car.vx = 0;
   assert.equal(readGuidance(line, car, 1).action, 'power');
+});
+
+test('The guide does not switch pedals repeatedly at the grass recovery speed', () => {
+  const { line, car } = setup('michigan', 'mapped', 'damp');
+  setPosition({ line, car }, 4, 0);
+  car.off[2] = 1;
+  let cue;
+  const actions = [0, 1.95, 2.05, 1.98, 2.1, 4.1, 3.9, 2.1, 1.95].map((speed, i) => {
+    car.vx = speed;
+    cue = readGuidance(line, car, i * .5, cue);
+    assert.equal(cue.reason, 'Grass');
+    assert.equal(cue.bar, -1);
+    assert.equal(cue.target, 0);
+    return cue.action;
+  });
+  assert.deepEqual(actions, ['power', 'power', 'power', 'power', 'power', 'coast', 'coast', 'coast', 'power']);
+});
+
+test('The guide waits for a spin to stop before it suggests a slow turn or a change to Drive', () => {
+  const run = setup('michigan', 'mapped', 'damp');
+  setPosition(run, 4, 0);
+  const { car, line } = run;
+  car.psi += Math.PI;
+  car.r = 3;
+  const spin = readGuidance(line, car, 0);
+  assert.equal(spin.action, 'coast');
+  car.r = 0;
+  const turn = readGuidance(line, car, .5, spin);
+  assert.equal(turn.reason, 'Wrong way');
+  assert.equal(turn.action, 'power');
+  car.rev = true;
+  const drive = readGuidance(line, car, 1, turn);
+  assert.equal(drive.reason, 'Reverse');
+  assert.equal(drive.action, 'power');
+  assert.equal(drive.bar, -1);
+  assert.equal(drive.target, 0);
+});
+
+test('The guide asks for a slow turn until the car points along the track', () => {
+  const run = setup('michigan', 'mapped', 'damp');
+  setPosition(run, 4, 0);
+  const { line, car } = run;
+  const forward = car.psi;
+  car.psi += 1.4;
+  const turn = readGuidance(line, car, 0);
+  assert.equal(turn.reason, 'Across track');
+  assert.equal(turn.action, 'power');
+  car.vx = 2;
+  const roll = readGuidance(line, car, .5, turn);
+  assert.equal(roll.action, 'coast');
+  assert.equal(roll.bar, -1);
+  assert.equal(roll.target, 0);
+  car.psi = forward;
+  assert.equal(readGuidance(line, car, 1, roll).action, 'power');
+});
+
+test('The racing line through the Michigan hairpin does not trigger a spin warning', () => {
+  const run = setup('michigan', 'mapped', 'damp');
+  const { line, car } = run;
+  setPosition(run, 70, 19);
+  // At 141 m the nearest road tangent turns farther than the path through the cones.
+  car.idx = 71;
+  car.x = (line.X[70] + line.X[71]) / 2;
+  car.y = (line.Y[70] + line.Y[71]) / 2;
+  car.psi += 15 * Math.PI / 180;
+  assert.equal(readGuidance(line, car, 0).reason, undefined);
+  car.psi += Math.PI;
+  assert.equal(readGuidance(line, car, 1).reason, 'Wrong way');
+});
+
+test('A tight turn can make the inside tire scrub without excessive axle slip', () => {
+  const run = setup('michigan', 'mapped', 'damp');
+  setPosition(run, 4, 7);
+  const { line, car } = run;
+  for (const direction of [-1, 1]) {
+    car.r = direction * .8;
+    car.vy = line.guide.rearOffset * car.r;
+    const inside = direction > 0 ? 2 : 3;
+    const outside = direction > 0 ? 3 : 2;
+    car.kap[inside] = .35;
+    car.kap[outside] = .02;
+    assert.equal(readGuidance(line, car, 0).action, 'power');
+    car.kap[outside] = .28;
+    assert.equal(readGuidance(line, car, 0).reason, 'Wheelspin');
+    car.kap[inside] = .02;
+    car.kap[outside] = .35;
+    assert.equal(readGuidance(line, car, 0).reason, 'Wheelspin');
+  }
 });
 
 test('The guide interpolates across the start line even when the nearest track sample changes', () => {

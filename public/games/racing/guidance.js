@@ -34,7 +34,7 @@ function coastLimit(i, seconds, speed, distance, coast) {
 
 // The simulated lap estimates the limit of the car. The guide leaves room for
 // changes in wheel load, a steering correction, and the time to move a foot.
-export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, acceleration, rearOffset, cornerDragFactor }) {
+export function buildGuidance(line, { track, vehicle, slipFloor, top, lateral, braking, coast, distanceAt, acceleration, cornerDragFactor }) {
   const { N, len } = line;
   const bend = new Float64Array(N), distance = new Float64Array(N), arc = new Float64Array(N + 1);
   const turn = new Float64Array(N), drive = new Float64Array(N), speed = new Float64Array(N);
@@ -86,7 +86,11 @@ export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, 
       ahead += distance[j];
     }
   }
-  return { brake, release, power, turn, approach: speed, arc, top, lateral, acceleration, rearOffset };
+  return {
+    brake, release, power, turn, approach: speed, arc, top, lateral, acceleration,
+    track, rearOffset: vehicle.b, halfTrack: vehicle.tw / 2, slipFloor,
+    blockedAhead: car => track.edges.blockedAhead(car, vehicle),
+  };
 }
 
 function positionOnLine({ X, Y, N, len }, car) {
@@ -128,18 +132,39 @@ function preview(line, i, fraction, speed) {
   return { bar, target: apex < top ? Math.floor(apex * 3.6) : 0 };
 }
 
-function recoveryReason(line, car, speed, i, j) {
+// The inside wheel follows a shorter path. A locked differential can make it
+// scrub at low speed. Keep the full warning for the outside tire and the axle mean.
+function driveSlip({ halfTrack, slipFloor }, car) {
+  const direction = car.rev ? -1 : 1;
+  const left = direction * car.kap[2], right = direction * car.kap[3];
+  const scrub = direction * car.r * halfTrack / Math.max(slipFloor, Math.abs(car.vx));
+  return Math.max(left - Math.max(0, scrub), right + Math.min(0, scrub), (left + right) / 2);
+}
+
+function recoveryReason(line, i, car, speed, previous) {
+  const { guide, X, Y, len, N } = line;
+  // Wait for the driven wheels to regain grip before a second press.
+  const threshold = previous?.reason === 'Wheelspin' ? .12 : .30;
+  if (driveSlip(guide, car) > threshold) return 'Wheelspin';
+  // A car can still rotate when its center is nearly stationary.
+  // Use the lateral velocity at the rear axle to distinguish a slide from a tight turn.
+  const lateral = car.vy - guide.rearOffset * car.r;
+  if (Math.abs(lateral) > .22 * Math.max(speed, 2)) return 'Slide';
+  if (speed < 2 && guide.blockedAhead(car)) return 'Wall ahead';
   if (car.rev) return 'Reverse';
-  const alignment = Math.cos(car.psi) * (line.X[j] - line.X[i]) + Math.sin(car.psi) * (line.Y[j] - line.Y[i]);
+  if (speed > 2 && Math.min(...car.kap) < -.5) return 'Lockup';
+  // At a hairpin the racing line can turn earlier or later than the road.
+  // A car can follow either path without a spin.
+  const { TX, TY } = guide.track;
+  const dx = Math.cos(car.psi), dy = Math.sin(car.psi), j = (i + 1) % N;
+  const road = dx * TX[car.idx] + dy * TY[car.idx];
+  const path = len[i] > 0 ? (dx * (X[j] - X[i]) + dy * (Y[j] - Y[i])) / len[i] : road;
+  const alignment = Math.max(road, path);
   if (alignment < 0) return 'Wrong way';
-  if (Math.max(car.kap[2], car.kap[3]) > .30) return 'Wheelspin';
-  if (speed <= 2) return '';
-  if (Math.min(...car.kap) < -.5) return 'Lockup';
-  // A single tire on grass can start a spin before the other tires slip.
-  if (car.off.some(Boolean)) return 'Grass';
-  // Without a slide, the center of the car still moves sideways in a hairpin.
-  const lateral = car.vy - line.guide.rearOffset * car.r;
-  return car.vx < 0 || Math.abs(lateral) > .22 * speed ? 'Slide' : '';
+  const turning = previous?.reason === 'Wrong way' || previous?.reason === 'Across track';
+  if (alignment < (turning ? .85 : Math.SQRT1_2)) return 'Across track';
+  if (car.vx < -2) return 'Slide';
+  return car.off.some(Boolean) ? 'Grass' : '';
 }
 
 export function readGuidance(line, car, time, previous) {
@@ -150,10 +175,20 @@ export function readGuidance(line, car, time, previous) {
   const speed = Math.hypot(car.vx, car.vy);
   const position = guide.arc[i] + fraction * len[i];
   // The forward speed profile applies only while the tires follow the road.
-  const reason = recoveryReason(line, car, speed, i, j);
+  const reason = recoveryReason(line, i, car, speed, previous);
   if (reason) {
-    const since = previous?.reason === reason ? previous.since : time;
-    return { action: 'coast', reason, since, position, speed, margin: 0, target: 0, bar: -1 };
+    // Separate the start and release speeds. A single threshold alternates
+    // between power and coast several times a second at the pavement edge.
+    const continuing = previous?.reason === reason && previous.action === 'power';
+    let limit = 0;
+    if (reason === 'Reverse') limit = .5;
+    if (reason === 'Grass') limit = continuing ? 4 : 2;
+    if (reason === 'Wrong way' || reason === 'Across track') limit = continuing ? 1.7 : .9;
+    let action = speed < limit ? 'power' : 'coast';
+    // The brake control selects reverse after the car stops.
+    if (reason === 'Wall ahead' && (car.rev || speed < .5)) action = 'brake';
+    const since = previous?.reason === reason && previous.action === action ? previous.since : time;
+    return { action, reason, since, position, speed, margin: 0, target: 0, bar: -1 };
   }
   const elapsed = previous ? time - previous.since : Infinity;
   const brake = at(guide.brake);
@@ -178,8 +213,10 @@ export function readGuidance(line, car, time, previous) {
     if (braking && speed > release - 1.4) action = 'brake';
     if (previous.action === 'coast' && speed < brake + 1.3) action = 'coast';
   }
-  const since = action === previous?.action ? previous.since : time;
   const { bar, target } = preview(line, i, fraction, speed);
+  // Avoid a short throttle request between brake applications in the same turn.
+  if (previous?.action === 'coast' && action === 'power' && bar >= 0 && bar < speed * 2) action = 'coast';
+  const since = action === previous?.action ? previous.since : time;
   // On exit, finish the current brake request before the next faster apex appears.
   const nextFaster = action === 'brake' && target >= Math.floor(speed * 3.6);
   return { action, since, position, speed, margin, target: nextFaster ? 0 : target, bar: action === 'brake' ? -1 : bar };

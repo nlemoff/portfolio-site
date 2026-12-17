@@ -1180,14 +1180,15 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   await page.clock.runFor(16);
   const cue = page.locator('#lineCue');
   assert.ok(await cue.isVisible());
-  assert.equal(await page.locator('#pedalCue').textContent(), 'brake');
-  assert.match(await page.locator('#apexSpeed').textContent(), /^Apex \d+$/);
+  assert.equal(await page.locator('#cueKey').textContent(), 'S');
+  assert.equal(await page.locator('#pedalCue').textContent(), 'Brake');
+  assert.match(await page.locator('#apexSpeed').textContent(), /^Apex ≈ \d+ km\/h$/);
   const arrows = () => page.evaluate(() => {
     const line = window.__racing.scene.getObjectByName('Racing line');
     return line.visible && line.material.uniforms.action.value.getHexString();
   });
   assert.equal(await arrows(), 'ff352d');
-  // Inside La Source, the first visible arrow is 11.6 m along the line.
+  // At the inside of La Source, the driver can see only the distant arrows.
   await page.evaluate(() => {
     const { G, car, T, placeCar, syncWheels } = window.__racing;
     const k = 61;
@@ -1201,9 +1202,7 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   });
   await page.clock.runFor(16);
   assert.equal(await arrows(), 'ff352d');
-  const range = await page.evaluate(() =>
-    window.__racing.scene.getObjectByName('Racing line').material.uniforms.cueRange.value);
-  assert.ok(range > 11.6);
+  assert.equal(await page.locator('#pedalCue').textContent(), 'Brake');
   await page.evaluate(() => {
     const { car, placeCar, syncWheels } = window.__racing;
     placeCar(3);
@@ -1212,16 +1211,34 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
     syncWheels();
   });
   await page.clock.runFor(16);
-  assert.equal(await page.locator('#pedalCue').textContent(), 'coast');
+  assert.equal(await page.locator('#pedalCue').textContent(), 'Pedals off');
+  assert.ok(await page.locator('#cueKey').isHidden());
   assert.equal(await page.locator('#apexSpeed').textContent(), 'Wrong way');
   assert.equal(await arrows(), 'ffe572');
   const bar = await page.evaluate(() =>
     window.__racing.scene.getObjectByName('Racing line').material.uniforms.barAt.value);
   assert.equal(bar, -1);
+  await page.evaluate(() => {
+    const { car, placeCar } = window.__racing;
+    placeCar(3);
+    car.psi += Math.PI;
+  });
+  await page.clock.runFor(32);
+  assert.equal(await arrows(), '42ed9b');
+  assert.equal(await page.locator('#cueKey').textContent(), 'W');
+  assert.equal(await page.locator('#pedalCue').textContent(), 'Ease on');
+  assert.equal(await page.locator('#apexSpeed').textContent(), 'Turn around');
   await page.keyboard.press('l');
   await page.clock.runFor(32);
   assert.equal(await arrows(), false);
   assert.ok(await cue.isHidden());
+  await page.keyboard.press('Escape');
+  const legend = page.locator('#lineHelp');
+  assert.ok(await legend.isHidden());
+  await page.locator('#oLine').click();
+  assert.ok(await legend.isVisible());
+  assert.deepEqual(await legend.locator('span').allTextContents(), ['Accelerate', 'Pedals off', 'Brake']);
+  assert.match(await legend.textContent(), /white bar/);
 });
 
 test('The SN5 can brake on dry pavement without ABS and lock its wheels with Shift', async t => {
@@ -1285,6 +1302,170 @@ test('Manual throttle keys have a progressive range and leave analog pedals unch
   assert.equal(pedal.straight, 1);
   assert.equal(pedal.full, 1);
   assert.equal(pedal.analog, .97);
+});
+
+async function wetMichigan(t) {
+  const page = await openGame(t);
+  await page.locator('[data-track="michigan"]').click();
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-handling="damp"]').click();
+  await page.locator('#setupRain').click();
+  await page.locator('#setupAssist').click();
+  await page.locator('#setupDone').click();
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(96);
+  return page;
+}
+
+test('The wet Michigan guide shows the apex estimate when the brake marker appears', async t => {
+  const page = await wetMichigan(t);
+  async function approach(index) {
+    await page.evaluate(k => {
+      const { G, car, RL, placeCar, syncWheels } = window.__racing;
+      G.mode = 'racing';
+      placeCar(k);
+      Object.assign(car, {
+        x: RL.X[k], y: RL.Y[k], d: RL.n[k], vx: 92 / 3.6,
+        psi: Math.atan2(RL.Y[k + 1] - RL.Y[k - 1], RL.X[k + 1] - RL.X[k - 1]),
+      });
+      syncWheels();
+    }, index);
+    await page.clock.runFor(16);
+    return page.evaluate(() => window.__racing.scene.getObjectByName('Racing line').material.uniforms.barAt.value);
+  }
+  // The fast bend on the straight has a higher speed estimate than the car.
+  assert.equal(await approach(18), -1);
+  assert.equal(await page.locator('#pedalCue').textContent(), 'Pedals off');
+  assert.ok(await page.locator('#apexSpeed').isHidden());
+  const distance = await approach(25);
+  assert.ok(distance > 20 && distance < 30);
+  assert.match(await page.locator('#apexSpeed').textContent(), /^Apex ≈ 1\d km\/h$/);
+});
+
+test('A manual restart at the edge of the wet Michigan straight does not cause another spin', async t => {
+  const page = await wetMichigan(t);
+  const runs = await page.evaluate(() => {
+    const { G, T, car, prefs, inputs, physStep, applyCar, placeCar } = window.__racing;
+    G.mode = 'racing';
+    const dt = 1 / 240, grid = T.N - 16;
+    function launch(id, side, codes = ['KeyW']) {
+      applyCar(id);
+      placeCar(grid);
+      car.x += side * 2.6 * T.NX[grid];
+      car.y += side * 2.6 * T.NY[grid];
+      physStep(dt, { delta: 0, thr: 0, brake: 0 });
+      const contact = car.off.slice(), start = car.psi;
+      for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code }));
+      let turn = 0, slip = 0, halfPress;
+      for (let step = 0; step < 3 / dt; step++) {
+        physStep(dt, inputs(dt));
+        if (step === 35) halfPress = car.thr;
+        turn = Math.max(turn, Math.abs(car.psi - start));
+        slip = Math.max(slip, car.kap[2], car.kap[3]);
+      }
+      for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code }));
+      return { id, side, contact, turn, slip, halfPress, throttle: car.thr, velocity: car.vx, tc: car.tc };
+    }
+    const launches = ['sn3', 'sn4', 'sn5'].flatMap(id => [-1, 1].map(side => launch(id, side)));
+    const full = launch('sn5', 1, ['ShiftLeft', 'KeyW']);
+    return { launches, full, aid: prefs.aid, assist: prefs.assist, rain: prefs.rain };
+  });
+  assert.equal(runs.assist, false);
+  assert.equal(runs.aid, false);
+  assert.equal(runs.rain, true);
+  for (const run of runs.launches) {
+    assert.deepEqual(run.contact, run.side > 0 ? [1, 0, 1, 0] : [0, 1, 0, 1]);
+    assert.ok(run.turn < .25, JSON.stringify(run));
+    assert.ok(run.slip < .10, JSON.stringify(run));
+    assert.ok(Math.abs(run.halfPress / run.throttle - .5) < .01, JSON.stringify(run));
+    assert.ok(run.velocity > 3, JSON.stringify(run));
+    assert.equal(run.tc, 1);
+  }
+  assert.ok(runs.full.slip > 1);
+});
+
+test('Two throttle applications after a spin on wet Michigan move the SN3 forward', async t => {
+  const page = await wetMichigan(t);
+  const result = await page.evaluate(async () => {
+    const { readGuidance } = await import('./guidance.js');
+    const { G, T, RL, car, inputs, physStep, placeCar, syncWheels } = window.__racing;
+    const dt = 1 / 240, grid = T.N - 16;
+    G.mode = 'racing';
+    placeCar(grid);
+    car.x -= 2 * T.NX[grid];
+    car.y -= 2 * T.NY[grid];
+    physStep(dt, inputs(dt));
+    syncWheels();
+    const heading = car.psi;
+
+    function drive(seconds, ...codes) {
+      for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code }));
+      let slip = 0;
+      for (let i = 0; i < Math.round(seconds / dt); i++) {
+        physStep(dt, inputs(dt));
+        slip = Math.max(slip, car.kap[2], car.kap[3]);
+      }
+      for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code }));
+      return { slip, speed: car.vx };
+    }
+
+    // Keep the wheel speeds and tire forces from the incident for both restarts.
+    drive(2.2, 'KeyW', 'KeyA');
+    const during = readGuidance(RL, car, 2.2);
+    drive(6);
+    const after = readGuidance(RL, car, 8.2);
+    const stopped = car.psi;
+    const first = drive(1, 'KeyW');
+    drive(2.5);
+    const second = drive(1, 'KeyW');
+    return { during, after, spin: stopped - heading, turn: car.psi - stopped, first, second };
+  });
+  assert.ok(Math.abs(result.spin) > Math.PI);
+  assert.equal(result.during.action, 'coast');
+  assert.equal(result.after.reason, 'Grass');
+  assert.equal(result.after.action, 'power');
+  for (const press of [result.first, result.second]) {
+    assert.ok(press.speed > 1 && press.slip < .1, JSON.stringify(press));
+  }
+  assert.ok(Math.abs(result.turn) < .05);
+});
+
+test('The brake key can move the car back from a barrier on wet grass', async t => {
+  const page = await wetMichigan(t);
+  const runs = await page.evaluate(async () => {
+    const { readGuidance } = await import('./guidance.js');
+    const { G, T, RL, VP, car, inputs, physStep, applyCar, placeCar } = window.__racing;
+    G.mode = 'racing';
+    const dt = 1 / 240;
+    return ['sn3', 'sn4', 'sn5'].map(id => {
+      applyCar(id);
+      placeCar(0);
+      const gap = T.edges.wallAt(0, 1) - (VP.a + VP.rw + .8);
+      car.x += gap * T.NX[0];
+      car.y += gap * T.NY[0];
+      car.psi += Math.PI / 2;
+      physStep(dt, inputs(dt));
+      const start = readGuidance(RL, car, 0);
+      const grass = car.off.slice();
+      dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS' }));
+      let slip = 0;
+      for (let i = 0; i < 1.4 / dt; i++) {
+        physStep(dt, inputs(dt));
+        slip = Math.max(slip, -car.kap[2], -car.kap[3]);
+      }
+      dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS' }));
+      return { id, grass, start, end: readGuidance(RL, car, 1.4, start), slip, reverse: car.rev, speed: car.vx };
+    });
+  });
+  for (const run of runs) {
+    assert.deepEqual(run.grass, [1, 1, 1, 1]);
+    assert.equal(run.start.reason, 'Wall ahead');
+    assert.equal(run.start.action, 'brake');
+    assert.equal(run.reverse, true);
+    assert.ok(run.speed < -1 && run.slip < .12, JSON.stringify(run));
+    assert.equal(run.end.action, 'coast');
+    assert.equal(run.end.reason, 'Reverse');
+  }
 });
 
 test('A steering tap between frames moves the wheel for one image', async t => {
@@ -1377,6 +1558,35 @@ test('At high speed the first key press gives a small correction and a held key 
   assert.ok(correction[0] > 0);
   assert.ok(correction.at(-1) < original[23] * .7);
   assert.equal(held, original.at(-1));
+});
+
+test('Only dry Simulation reduces a short steering correction under braking at 19 m/s', async t => {
+  const page = await openGame(t);
+  const samples = await page.evaluate(() => {
+    const { G, prefs, car, applyCar, inputs } = window.__racing;
+    G.mode = 'racing';
+    Object.assign(prefs, { assist: false, aid: false });
+    function steer(brake) {
+      car.vx = 19;
+      car.brk = brake;
+      dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA' }));
+      const angles = Array.from({ length: 240 }, () => inputs(1 / 240).delta);
+      dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA' }));
+      inputs(1);
+      return { first: angles[0], tap: angles[11], held: angles.at(-1) };
+    }
+    return ['original', 'simulation', 'damp'].map(handling => {
+      prefs.handling = handling;
+      applyCar('sn5');
+      return { handling, coast: steer(0), brake: steer(.2) };
+    });
+  });
+  for (const { handling, coast, brake } of samples) {
+    assert.ok(brake.first > 0);
+    assert.equal(brake.held, coast.held);
+    if (handling === 'simulation') assert.ok(brake.tap < .8 * coast.tap);
+    else assert.deepEqual(brake, coast);
+  }
 });
 
 test('Raw keyboard input takes longer to reach full steering at speed on damp asphalt', async t => {
@@ -1606,8 +1816,9 @@ test('Two fingers control steering and throttle until the browser cancels the to
     const { camMode, paused } = window.__racing.G;
     return { camMode, paused };
   }), { camMode: 1, paused: true });
-  for (const [width, height] of [[568, 320], [252, 189]]) {
+  for (const [width, height] of [[700, 370], [568, 320], [320, 266], [252, 189]]) {
     await page.setViewportSize({ width, height });
+    assert.ok(await page.locator('#lineHelp .guide-key').isVisible());
     const panel = await page.locator('#pause .race-panel').boundingBox();
     assert.ok(panel.y >= 0 && panel.y + panel.height <= height);
     const sizes = await page.locator('#pause button:visible').evaluateAll(buttons =>

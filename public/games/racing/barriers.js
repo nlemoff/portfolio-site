@@ -39,8 +39,8 @@ export function createTrackEdges(track) {
   const { bankAt, wallAt, samples } = bankProfiles(track, nearest);
   if (track.pit) track.pit.boundaries = pitBoundaries(track, wallAt);
   const nearbyRails = indexRails(track, wallAt, samples);
-  const resolve = barrierContacts(track, nearbyRails);
-  return { nearest, wallAt, bankAt, samples, nearbyRails, resolve };
+  const { resolve, blockedAhead } = barrierContacts(track, nearbyRails);
+  return { nearest, wallAt, bankAt, samples, nearbyRails, resolve, blockedAhead };
 }
 
 // The banks of a hairpin can have different elevations. Give the upper bank room for a retaining wall.
@@ -218,7 +218,20 @@ function barrierContacts(track, nearbyRails) {
     width = Math.max(.702, tire, rearWidth) + clearance + .005 + rw * (Math.abs(roll) + 3 * bank * Math.abs(slope));
   }
 
-  return function resolve(car, vehicle, dx, dy) {
+  // Test the first half meter of a restart with the same footprint as a collision.
+  function blockedAhead(car, vehicle) {
+    const cos = Math.cos(car.psi), sin = Math.sin(car.psi);
+    dimensions(car, vehicle, cos, sin);
+    moveX = .5;
+    moveY = 0;
+    const end = { x: car.x + moveX * cos, y: car.y + moveX * sin };
+    for (const segment of nearbyRails(car)) {
+      if (contact(segment, end, cos, sin) && hitX > 0) return true;
+    }
+    return false;
+  }
+
+  function resolve(car, vehicle, dx, dy) {
     const segments = nearbyRails(car);
     if (!segments.length) return;
     // The farthest wing tip is less than two meters from the center.
@@ -259,5 +272,6 @@ function barrierContacts(track, nearbyRails) {
         if (speed > 1.5) car.impact = Math.max(car.impact, speed);
       }
     }
-  };
+  }
+  return { resolve, blockedAhead };
 }

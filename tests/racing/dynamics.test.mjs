@@ -14,6 +14,38 @@ function rollingStart(id, speed, handling = 'simulation') {
   return model;
 }
 
+test('A straight launch in Michigan keeps the car on the pavement until the timing line', () => {
+  for (const handling of ['original', 'simulation', 'damp']) {
+    const model = rollingStart('sn5', 0, handling);
+    model.loadLayout('michigan');
+    model.placeCar(model.track.gridK);
+    const { car, physStep } = model;
+    const start = car.s;
+    for (let i = 0; i < 8 / dt && car.s >= start; i++) {
+      physStep(dt, { delta: 0, thr: .4, brake: 0 });
+      assert.ok(Math.abs(car.d) < .1, handling + ' offset ' + car.d);
+      assert.ok(!car.off.some(Boolean));
+    }
+    assert.ok(car.s < 1, handling + ' did not cross the line');
+  }
+});
+
+test('Negligible brake pressure cannot change the force on a tire that slides sideways', () => {
+  for (const handling of ['simulation', 'damp']) {
+    const slide = brake => {
+      const { car, physStep } = rollingStart('sn5', 0, handling);
+      car.vy = 12;
+      physStep(dt, { delta: .25, thr: 0, brake, brakeOnly: true }, true);
+      return car;
+    };
+    const free = slide(0), braked = slide(1e-10);
+    for (let i = 0; i < 4; i++) {
+      assert.ok(free.Ft[i] < 0);
+      assert.ok(Math.abs(free.Ft[i] - braked.Ft[i]) < 1e-4, handling + ' wheel ' + i);
+    }
+  }
+});
+
 test('Only forces at the pavement shift weight between the axles on a level road', () => {
   for (const handling of ['simulation', 'damp']) {
     const { car, VP, physStep } = rollingStart('sn5', 32, handling);

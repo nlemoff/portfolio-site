@@ -33,7 +33,10 @@
   <div id="warn" class="chip" style="opacity:0" role="status">Lap invalid</div>
   <div id="map"><canvas id="mapC" width="384" height="384" aria-label="Track map"></canvas></div>
   <div id="dash">
-    <div id="lineCue" class="hidden"><b id="pedalCue"></b><small id="apexSpeed"></small></div>
+    <div id="lineCue" class="hidden">
+      <div id="pedalAction"><kbd id="cueKey"></kbd><b id="pedalCue"></b></div>
+      <small id="apexSpeed"></small>
+    </div>
     <svg viewBox="0 0 180 150" fill="none" aria-hidden="true">
       <path id="rpmArc" d="M 31 139.5 A 77 77 0 1 1 149 139.5" pathLength="100"/>
       <path d="M 38 133.7 A 68 68 0 1 1 142 133.7" pathLength="100" stroke-dasharray=".5 1.5"/>
@@ -174,7 +177,7 @@
     <button class="btn" id="setupAssist">ABS and traction control <b>On</b></button>
     <button class="btn" id="setupAid">Driver aid <b>Off</b></button>
   </div>
-  <p>The driver aid limits steering and pedal inputs from a keyboard or gamepad. With both settings off, hold Shift for full pedal travel.</p>
+  <p>The driver aid limits steering and pedal inputs from a keyboard or gamepad. With both settings off, the pedal keys apply pressure gradually and reduce power on grass. Hold Shift for full pedal travel.</p>
   <form method="dialog"><button class="btn go" id="setupDone">Done</button></form>
 </dialog>
 
@@ -212,9 +215,12 @@
     <div><dt>Photo mode</dt><dd><kbd>V</kbd></dd></div>
     <div><dt>Skip 5 seconds</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
   </dl>
-  <p>With both assists and the driver aid off, the keys apply gradual pressure. Hold Shift with a pedal key for full throttle or maximum braking.</p>
-  <div class="guide-key"><span>Accelerate</span><span>Coast</span><span>Brake</span></div>
-  <p>The closest arrows show the pedal cue. Release both pedals on yellow. The white bar shows where to brake at your current speed. Apex shows the estimated corner speed in km/h.</p>
+  <h3>Racing line</h3>
+  <div class="guide-key"><span>Accelerate</span><span>Pedals off</span><span>Brake</span></div>
+  <p>Follow the arrows through the turn. Their color shows what to do now. On yellow, release both pedals and keep steering.</p>
+  <p>The white bar shows where you may need to brake at your current speed. Brake when the arrows turn red. Apex shows the estimated speed at the tightest part of the turn.</p>
+  <p>After a spin, release both pedals. Wait until the car stops sliding. When you see Ease on, use short presses of W without Shift. Steer back toward the track. To back away from a wall, hold S.</p>
+  <p>With assists and the driver aid off, the pedal keys apply pressure gradually. They reduce power on grass. Hold Shift with a pedal key for full throttle or maximum braking.</p>
   <p>Use the pause menu to change assists or turn on the driver aid. Auto adjusts the resolution. Ultra adds live reflections and supports up to 4K.</p>
   <p>Spa, Monza, and Donington use scaled routes and elevations. A lap through the pits does not count.</p>
   <p class="map-credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="./assets/CREDITS.md" target="_blank" rel="noopener">Terrain and licenses</a></p>
@@ -249,6 +255,10 @@
       <button class="btn" id="oGraphics" aria-keyshortcuts="U">Graphics <b>Auto</b></button>
       <button class="btn" id="oPhoto" aria-keyshortcuts="V">Photo mode <kbd>V</kbd></button>
       <button class="btn hidden" id="oPad">Wheel setup</button>
+    </div>
+    <div id="lineHelp">
+      <div class="guide-key"><span>Accelerate</span><span>Pedals off</span><span>Brake</span></div>
+      <p>The white bar predicts where to brake. Apex estimates your speed at the tightest point of the turn.</p>
     </div>
   </div>
 </div>
@@ -666,12 +676,17 @@ function applyCar(id) {
   // any speed; this is the full-pedal torque across all four wheels (enough to lock a loaded front at top speed)
   const fzFront = (c.m * VP.g * c.front + AIR * Math.max(0, c.ClA) * VP.vmax * VP.vmax * c.aeroF) / 2 + c.m * 1.8 * VP.g * VP.h / VP.L / 2;
   VP.Tbw = 2 * TY.mu0 * 1.3 * fzFront * VP.rw / c.bias;
+  VP.reverseTorque = .35 * VP.Tmax * VP.G;
   VP.Pmech = c.Pmax * 0.92;                                    // pack power through the inverter + motor (92%, estimate)
   VP.mu = TY.mu0 * surfaceGrip();                               // Nominal grip at the reference load.
   // The manual pedal keys use fixed ranges for the car and surface. They do
   // not sense wheel slip. Leave room for brake bias and lateral tire forces.
   VP.keyBrakeDecel = .70 * VP.mu * VP.g;
-  VP.keyDriveForce = .85 * VP.mu * VP.g * VP.m * (1 - VP.front);
+  const weight = VP.m * VP.g;
+  VP.keyDriveForce = .85 * VP.mu * weight * (1 - VP.front);
+  // Include the extra rolling resistance so the car can start on the climb at Spa.
+  const extraDrag = rollingForce(TY.crr, weight, 1) - rollingForce(TY.crr, weight, 0);
+  VP.keyGrassForce = VP.keyDriveForce * surfaceGrip(1) / surfaceGrip() + extraDrag;
   VP.splitSteering = VP.id === 'sn5' && isSimulation();
   WX[0] = WX[1] = VP.a; WX[2] = WX[3] = -VP.b; WY[0] = WY[2] = VP.tw / 2; WY[1] = WY[3] = -VP.tw / 2;
 }
@@ -792,8 +807,8 @@ function buildTrack() {
     for (let k = 0; k < N; k++) { let m = 1e9; for (let q = -4; q <= 4; q++) m = Math.min(m, a[(k + q + N) % N]); W[k] = m; }
     a.set(W); for (let k = 0; k < N; k++) { let t = 0; for (let q = -4; q <= 4; q++) t += a[(k + q + N) % N]; W[k] = Math.max(minW, t / 9); }
   }
-  // The time trial starts behind the timing line. The GP grid has its own start stripe.
-  const approach = TD.approach ?? Math.min(68, Math.max(20, s0 + 6));
+  // Leave six meters for the bend to straighten before the grid. Each GP route has its own start stripe.
+  const approach = TD.approach ?? clamp(s0 - 6, 20, 68);
   const gridK = -Math.round(approach / ds);
   return { N, ds, L: TRACK_LEN, X, Y, TX, TY, NX, NY, K, H, HD, kerb, sectors, WL, WR, gridK };
 }
@@ -1234,7 +1249,7 @@ function advanceCar(dt, inp, free) {
     : c.delta;
   // Require a near stop before a brake command can select reverse after a spin.
   const canReverse = simulation ? v < 0.6 && !inp.brakeOnly : c.vx < 0.6;
-  const reversePedal = simulation ? inp.reversePedal ?? inp.brake : inp.brake;
+  const reversePedal = inp.reversePedal ?? (simulation ? inp.brake : Number(inp.brake > 0));
   if (reversePedal && !inp.thr && canReverse) { c.revT += dt; if (c.revT > 0.3) c.rev = true; } else c.revT = 0;
   if (c.rev && (inp.thr || c.vx > 1 || (simulation && inp.brakeOnly))) c.rev = false;
   const previousPedal = c.brk;
@@ -1258,9 +1273,8 @@ function advanceCar(dt, inp, free) {
   // Reverse has its own torque limit. Only forward speed limits the forward motor torque.
   const forwardSpeed = Math.max(0, shaftSpeed);
   const Tm = Math.min(VP.Tmax, VP.Pmech / Math.max(forwardSpeed, 1)) * clamp((VP.rpmMax - forwardSpeed * 30 / Math.PI) / 250, 0, 1);
-  let Ta = c.rev ? -0.35 * VP.Tmax * VP.G * (inp.thr || inp.brake ? 1 : 0) * (c.vx > -4 ? 1 : 0) : c.thr * Tm * c.tc * VP.G * VP.eta;
+  let Ta = c.rev ? -VP.reverseTorque * reversePedal * Number(c.vx > -4) : c.thr * Tm * c.tc * VP.G * VP.eta;
   if (simulation && Ta < 0) {
-    Ta *= reversePedal;
     // A spinning tire can reach the reverse speed limit before the car does.
     // Limit the motor impulse using the inertia of both wheels and the reflected rotor.
     const rearInertia = 2 * J_WHEEL + J_MOTOR * VP.G * VP.G;
@@ -1293,17 +1307,17 @@ function advanceCar(dt, inp, free) {
     const Bxa = 13 * Math.cos(Math.atan(9.7 * k)), Exa = -Fz[i] / 10000, Gxa = Math.cos(Math.atan(Bxa * a - Exa * (Bxa * a - Math.atan(Bxa * a))));
     const Bys = 10.62 * Math.cos(Math.atan(7.8 * a)), Gyk = Math.cos(Math.atan(Bys * k - 0.3 * (Bys * k - Math.atan(Bys * k))));
     let fl = pacX(k, D) * Gxa, ft = -pacY(a, D) * Gyk;
-    // A locked tire opposes the slide regardless of steering angle. Use the straight skid force.
-    // Blend only past peak braking slip while the tread approaches a stop.
+    // A stationary tread opposes the slide, even after brake release.
+    // Base the transition on tire motion so the force is continuous at zero pedal pressure.
     let sliding = 0;
-    if (simulation && Tb * c.abs[i] > 0 && Math.abs(treadSpeed) < TY.vLow) {
+    if (simulation && Math.abs(treadSpeed) < TY.vLow) {
       const speed = Math.hypot(vl, vt);
-      const brakeSlip = (speed - Math.abs(treadSpeed)) / Math.max(speed, TY.vLow);
-      if (brakeSlip > PEAK.k) {
+      const skidSlip = (speed - Math.abs(treadSpeed)) / Math.max(speed, TY.vLow);
+      if (skidSlip > PEAK.k) {
         const lowSpeed = 1 - Math.abs(treadSpeed) / TY.vLow;
-        sliding = lowSpeed * (brakeSlip - PEAK.k) / (1 - PEAK.k);
+        sliding = lowSpeed * (skidSlip - PEAK.k) / (1 - PEAK.k);
         const slip = vl - treadSpeed;
-        const friction = -pacX(brakeSlip, D) / Math.hypot(slip, vt);
+        const friction = -pacX(skidSlip, D) / Math.hypot(slip, vt);
         fl += sliding * (friction * slip - fl);
         ft += sliding * (friction * vt - ft);
       }
@@ -1735,7 +1749,7 @@ function lapSim(out, E = envFor(VP.id)) {
     // Estimate tire grip at the speed where full lock can reach the friction limit.
     const gripSpeed = Math.sqrt(VP.mu * g * VP.L / Math.tan(DELTA_MAX));
     out.guide = buildGuidance(RL, {
-      top: vcap, distanceAt: distance, rearOffset: VP.b,
+      track: T, vehicle: VP, slipFloor: TY.vLow, top: vcap, distanceAt: distance,
       // The initial slope of the lateral tire curve is By × Cy per radian.
       cornerDragFactor: m / (rollingMass * TY.By * TY.Cy),
       lateral: (v, k) => envAt(E.lat, Math.max(v, gripSpeed)) * capacity(v, k),
@@ -3392,10 +3406,16 @@ function inputs(dt, remaining = 1) {
     const speed = Math.hypot(car.vx, car.vy);
     RAWK.d = steer(RAWK.d, ks, speed, dt);
     if (!prefs.assist && !fullPedal) {
-      // At high speed, the motor power limit allows full throttle in the normal range.
-      const thr = kt ? Math.min(1, car.thr + dt / .30, VP.keyDriveForce / Math.max(1, motorForce(speed))) : 0;
+      // Keep the same time to press the pedal through its shorter travel on grass.
+      // Use the rear tire with more grass contact. Shift retains full pedal travel.
+      const grass = Math.max(car.off[2], car.off[3]);
+      const available = Math.max(1, motorForce(speed));
+      const force = lerp(VP.keyDriveForce, VP.keyGrassForce, grass);
+      const travel = lerp(1, Math.min(1, VP.keyGrassForce / available), grass);
+      const thr = kt ? Math.min(1, car.thr + travel * dt / .30, force / available) : 0;
       const brake = kb ? Math.min(1, car.brk + 3 * dt, VP.keyBrakeDecel * VP.m * VP.rw / VP.Tbw) : 0;
-      return { delta: RAWK.d, thr, brake, reversePedal: kb ? 1 : 0 };
+      const reversePedal = kb ? Math.min(1, force * VP.rw / VP.reverseTorque) : 0;
+      return { delta: RAWK.d, thr, brake, reversePedal };
     }
     return { delta: RAWK.d, thr: kt ? 1 : 0, brake: kb ? 1 : 0 };
   }
@@ -3436,10 +3456,11 @@ function keyboardSteer(d, key, v, dt) {
     RAWK.holdSeconds = d && RAWK.returnTime === 0 ? RAWK.holdSeconds + dt : dt;
     RAWK.returnTime = 0;
     if (isSimulation()) {
-      // At high speed a short correction can use up the grip available for braking.
-      // Keep the return rate and the full steering range for a sustained turn.
+      // A short correction can use up the front grip under braking.
+      // Damp already has a slower steering rate at these speeds.
       const correction = 1 - smooth(.15, .25, RAWK.holdSeconds);
-      rate *= 1 - .5 * smooth(20, 30, v) * correction;
+      const braking = prefs.handling === 'simulation' ? smooth(11, 21, v) * smooth(0, .15, car.brk) : 0;
+      rate *= 1 - .5 * Math.max(smooth(20, 30, v), braking) * correction;
     }
   }
   return keySteer(d, key, v, dt * rate);
@@ -3648,8 +3669,8 @@ function tick(now) {
   if (rain) scene.fog.density *= 1.14;
   rain?.update(camera, { time: frameTime, speed: v, height: canvas.height, quality, view, lightSpray: circuitLight.lightSpray });
   if (!parked) {
-    const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t, camera) : null;
-    updateInstruments(subject, gpos, v * 3.6, cue);
+    const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t) : null;
+    updateInstruments(subject, gpos, v * 3.6, cue, PAD.kind);
   }
   if (G.toastT > 0) {
     G.toastT -= running ? dt : 0;

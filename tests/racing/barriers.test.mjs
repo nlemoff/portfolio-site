@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createModel } from '../../art/racing_tables.mjs';
+import { readGuidance } from '../../public/games/racing/guidance.js';
+import { envelopes, lineOffsets } from '../../public/games/racing/tables.js';
 
 const coast = { delta: 0, thr: 0, brake: 0 };
 
@@ -70,6 +72,29 @@ test('The car can run close and parallel to a wall without an invisible collisio
   for (let i = 0; i < 50; i++) model.physStep(1 / 240, coast);
   assert.ok(Math.abs(wall.gap() - .86) < .01);
   assert.equal(car.impact, 0);
+});
+
+test('The guide calls for reverse only when a barrier blocks the front of the car', () => {
+  const model = createModel({ envelopes, lineOffsets });
+  Object.assign(model.prefs, { handling: 'damp', assist: false });
+  model.loadLayout('michigan');
+  model.applyCar('sn5');
+  const { car, VP } = model;
+  const line = model.buildLap();
+  const nose = VP.a + VP.rw + .684;
+  for (const side of [-1, 1]) {
+    approach(model, side, 0, nose + .1, 0);
+    const start = structuredClone(car);
+    const cue = readGuidance(line, car, 0);
+    assert.equal(cue.reason, 'Wall ahead');
+    assert.equal(cue.action, 'brake');
+    assert.equal(cue.bar, -1);
+    assert.deepEqual(car, start);
+    for (const [angle, gap] of [[0, nose + 1], [Math.PI / 2, .86], [Math.PI, 1.5]]) {
+      approach(model, side, angle, gap, 0);
+      assert.notEqual(readGuidance(line, car, 0).reason, 'Wall ahead');
+    }
+  }
 });
 
 test('The photo camera keeps its clearance at full extension beside the Monza pit wall', () => {

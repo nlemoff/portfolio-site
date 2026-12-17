@@ -231,11 +231,9 @@ body:not(.driving, .replay) #hud { display: none; }
   position: absolute;
   bottom: calc(100% + .38em);
   display: flex;
-  align-items: center;
-  gap: .6em;
-  padding-right: .6em;
-  background: var(--plate);
-  clip-path: polygon(.38em 0, 100% 0, calc(100% - .38em) 100%, 0 100%);
+  width: 10em;
+  flex-direction: column-reverse;
+  text-align: center;
   text-transform: uppercase;
   white-space: nowrap;
   letter-spacing: .025em;
@@ -244,18 +242,27 @@ body:not(.driving, .replay) #hud { display: none; }
 
 #lineCue[data-action="power"] { --cue: #5de6a5; }
 #lineCue[data-action="brake"] { --cue: var(--signal); }
-#pedalCue {
-  width: 4.5em;
-  padding: .25em .35em;
-  text-align: center;
-  font: italic 900 1.22em/1 "Barlow Condensed", sans-serif;
+#pedalAction {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .36em;
+  height: 1.62em;
+  font: italic 900 1.25em/1 "Barlow Condensed", sans-serif;
   background: var(--cue);
   color: #07111d;
-  clip-path: inherit;
+  clip-path: polygon(.38em 0, 100% 0, calc(100% - .38em) 100%, 0 100%);
 }
-#lineCue:has(#apexSpeed:empty) { padding-right: 0; }
-#apexSpeed { font-size: 1em; padding-right: .12em; }
-#apexSpeed:empty { display: none; }
+#pedalCue { font-weight: inherit; }
+#cueKey {
+  padding: .12em .3em;
+  font: normal 800 .86em/1 "Barlow Condensed", sans-serif;
+  background: #07111d;
+  color: var(--cue);
+  border: 0;
+}
+#apexSpeed { margin-inline: .48em; padding: .24em; font-size: 1.05em; background: var(--plate); }
+#apexSpeed:empty, #cueKey:empty, .touch #cueKey { display: none; }
 
 /* Leave an unobstructed center in the basement arcade. */
 @media (max-width: 600px), (max-height: 320px) {

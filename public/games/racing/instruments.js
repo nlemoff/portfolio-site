@@ -68,6 +68,11 @@ export function createTrackMap(canvas, track) {
   };
 }
 
+const pedalKeys = { power: 'W', brake: 'S' };
+const triggers = { power: 'RT', brake: 'LT' };
+const pedalLabels = { power: 'Accelerate', coast: 'Pedals off', brake: 'Brake' };
+const recoveryHints = { Grass: 'Rejoin track', 'Wrong way': 'Turn around', 'Across track': 'Line up', Reverse: 'Select drive' };
+
 export function createInstruments(track, vehicle) {
   const drawMap = createTrackMap(document.getElementById('mapC'), track);
   const speed = document.getElementById('spd');
@@ -76,21 +81,28 @@ export function createInstruments(track, vehicle) {
   const cue = document.getElementById('lineCue');
   cue.classList.add('hidden');
   const pedal = document.getElementById('pedalCue');
+  const key = document.getElementById('cueKey');
   const apex = document.getElementById('apexSpeed');
-  let lastSpeed, lastPercent, reverse, action, target, reason;
-  return (car, ghost, speedKmh, advice) => {
-    if (action !== advice?.action) {
+  let lastSpeed, lastPercent, reverse, action, target, reason, device;
+  return (car, ghost, speedKmh, advice, controller) => {
+    // Show the apex speed for a brake zone. Keep it through the turn.
+    const inZone = advice && (advice.bar >= 0 || advice.action === 'brake' || advice.target === target);
+    const apexSpeed = inZone ? advice.target : 0;
+    if (action !== advice?.action || reason !== advice?.reason || target !== apexSpeed || device !== controller) {
       action = advice?.action;
+      target = apexSpeed;
+      reason = advice?.reason;
+      device = controller;
       cue.classList.toggle('hidden', !action);
       if (action) {
         cue.dataset.action = action;
-        pedal.textContent = action;
+        const recovery = action === 'power' && recoveryHints[reason];
+        const keys = device === 'pad' ? triggers : pedalKeys;
+        key.textContent = device === 'wheel' ? '' : keys[action] || '';
+        const backUp = reason === 'Wall ahead' && action === 'brake';
+        pedal.textContent = backUp ? 'Reverse' : recovery ? 'Ease on' : pedalLabels[action];
+        apex.textContent = recovery || reason || (target ? 'Apex ≈ ' + target + ' km/h' : '');
       }
-    }
-    if (target !== advice?.target || reason !== advice?.reason) {
-      target = advice?.target;
-      reason = advice?.reason;
-      apex.textContent = reason || (target ? 'Apex ' + target : '');
     }
     const kmh = Math.round(speedKmh);
     if (kmh !== lastSpeed) {
