@@ -177,6 +177,10 @@ function estimateMotion(car, ghost, seconds, duration, vehicle, road, air) {
   car.ay -= slope?.gravityY ?? 0;
   const speed = Math.hypot(car.vx, car.vy);
   const pressure = air * speed * speed;
+  // Match the load transfer of a live lap when a recording lacks wheel loads.
+  const drag = road && speed > .05 ? pressure * vehicle.CdA / (vehicle.m * speed) : 0;
+  car.tireAx = car.ax + drag * car.vx;
+  car.tireAy = car.ay + drag * car.vy;
   // Infer the pedal force and steering from the signed direction of travel.
   const direction = car.rev ? -1 : 1;
   const drive = vehicle.m * (direction * car.ax) + pressure * vehicle.CdA;

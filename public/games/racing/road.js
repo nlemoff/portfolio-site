@@ -35,10 +35,11 @@ export function roadProfile(track) {
 // Keep the total load when a tire lifts. A tire cannot pull the car toward the road.
 export function tireLoads(car, vehicle, weight, downforce) {
   const { m, h, L, tw, aeroF, lltF } = vehicle;
+  const { tireAx = car.ax, tireAy = car.ay } = car;
   const total = Math.max(0, weight + downforce);
-  const front = Math.min(total, Math.max(0, weight * vehicle.front + downforce * aeroF - m * car.ax * h / L));
+  const front = Math.min(total, Math.max(0, weight * vehicle.front + downforce * aeroF - m * tireAx * h / L));
   const rear = total - front;
-  const transfer = m * car.ay * h / tw;
+  const transfer = m * tireAy * h / tw;
   const loads = car.Fz;
   loads[0] = Math.min(front, Math.max(0, front / 2 - transfer * lltF));
   loads[1] = front - loads[0];

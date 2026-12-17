@@ -873,6 +873,7 @@ const spray = createSpray(effects);
 const car = { alr: [0, 0, 0, 0], dvx: 0, w: [0, 0, 0, 0], Fl: [0, 0, 0, 0], Ft: [0, 0, 0, 0], util: [0, 0, 0, 0], kap: [0, 0, 0, 0], alp: [0, 0, 0, 0], abs: [1, 1, 1, 1], tc: 1, rpm: 0, x: 0, y: 0, psi: 0, vx: 0, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, idx: 0, s: 0, d: 0, nx: 0, ny: 1, rev: false, revT: 0, spin: [0, 0, 0, 0], slip: [0, 0, 0, 0], off: [0, 0, 0, 0], kerb: [0, 0, 0, 0], Fz: [0, 0, 0, 0], power: 0, wp: [[0, 0], [0, 0], [0, 0], [0, 0]], energy: 0, impact: 0, offAll: 0 };
 // The painted apron has curb grip without the vibration of a raised curb.
 car.apron = [0, 0, 0, 0];
+car.tireAx = car.tireAy = 0;
 function placeCar(k, back) {
   car.apron.fill(0);
   const i = ((k % T.N) + T.N) % T.N;
@@ -904,7 +905,15 @@ const PEAK = (() => { let ka = 0, kb = 0, aa = 0, ab = 0; for (let x = 0.001; x 
 const REAR_TOE = 0.3 * Math.PI / 180;
 const J_WHEEL = 0.18, J_MOTOR = 0.0383;                   // kg m^2: wheel+tyre+hub+disc (estimate), EMRAX 228 rotor
 const DIFF = { pre: 10, lockOn: 0.58, lockOff: 0.43 };   // Drexler 40/50 deg ramps (all three DSS), interpolated from FEBSim powertrain.py 45/60 = 51/29 %
-function syncWheels() { const w = car.vx / VP.rw; for (let i = 0; i < 4; i++) { car.w[i] = w; car.alr[i] = 0; } car.dvx = 0; car.tc = 1; car.abs.fill(1); }
+function syncWheels() {
+  const w = car.vx / VP.rw;
+  for (let i = 0; i < 4; i++) { car.w[i] = w; car.alr[i] = 0; }
+  car.tireAx = car.ax;
+  car.tireAy = car.ay;
+  car.dvx = 0;
+  car.tc = 1;
+  car.abs.fill(1);
+}
 /* ---- Virtual driver (keyboard and gamepad) ----
    A keyboard has on/off keys and a stick has a few cm of travel; a real driver's hands and feet are analog and
    feel the tyres. So for those devices the inputs are intents, and this layer does what a driver's limbs do,
@@ -1222,7 +1231,10 @@ function advanceCar(dt, inp, free) {
     }
     c.abs[2] = c.abs[3] = Math.min(c.abs[2], c.abs[3]);
   } else { c.tc = 1; c.abs.fill(1); }
-  if (v > 0.05) { Fx -= drag * c.vx / v; Fy -= drag * c.vy / v; }
+  const dragX = v > .05 ? drag * c.vx / v : 0;
+  const dragY = v > .05 ? drag * c.vy / v : 0;
+  Fx -= dragX;
+  Fy -= dragY;
   if (road) {
     Fx += VP.m * road.gravityX;
     Fy += VP.m * road.gravityY;
@@ -1260,10 +1272,16 @@ function advanceCar(dt, inp, free) {
   c.dvx = c.vx - vx0;
   // Original handling settles at low speed in Drive.
   if (!simulation && v < 0.4 && !inp.thr && !c.rev) { const kk = Math.exp(-dt * 8); c.vx *= kk; c.vy *= kk; c.r *= kk; for (let i = 0; i < 4; i++) c.w[i] *= kk; }
-  // Only forces on the car transfer load between the axles. Exclude gravity on a slope.
+  // The accelerometer senses drag. Assume drag acts through the center of mass.
+  // Only the tire forces have a moment arm equal to the height of that center.
   const lp = Math.min(1, dt / .06);
-  c.ax += (axb - (road?.gravityX ?? 0) - c.ax) * lp;
-  c.ay += (ayb - (road?.gravityY ?? 0) - c.ay) * lp;
+  const ax = axb - (road?.gravityX ?? 0), ay = ayb - (road?.gravityY ?? 0);
+  c.ax += (ax - c.ax) * lp;
+  c.ay += (ay - c.ay) * lp;
+  if (simulation) {
+    c.tireAx += (ax + dragX / VP.m - c.tireAx) * lp;
+    c.tireAy += (ay + dragY / VP.m - c.tireAy) * lp;
+  }
   const psi0 = c.psi;
   if (simulation) c.psi += turn;
   const cp = Math.cos(c.psi), sp = Math.sin(c.psi);
