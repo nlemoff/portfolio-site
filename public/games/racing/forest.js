@@ -339,6 +339,16 @@ export function plantForest(circuit) {
     if (land.nearest(x, y).d > 65) continue;
     for (let k = 0; k < 3; k++) bush(x + 10 * (random() - .5), y + 10 * (random() - .5), 1.2 + 1.9 * random());
   }
+  // Young firs and hazel cover the open slope above the downhill bend at Spa.
+  if (trackId === 'spa') {
+    for (let i = 391; i < 443; i += 2) {
+      const p = land.at(i, 25 + 23 * random());
+      plant(models.fir, p.x, p.y, 5 + 6 * random(), land.nearest(p.x, p.y));
+      const edge = land.at(i, 21 + 11 * random());
+      bush(edge.x, edge.y, 2.1 + 2.7 * random());
+      bush(edge.x + 4 * random(), edge.y - 4 * random(), 1.4 + 1.9 * random());
+    }
+  }
   shadeCanopies(instances, sun, light.userData.contrast);
   drawPlants(circuit, groups, light, sun);
 }
