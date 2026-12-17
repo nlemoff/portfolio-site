@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { terrainGrid, updateIndexedNormals } from './geometry.js';
 import { canvasTex, randomSequence } from './graphics.js';
-import { apronWidth, curbProfile, curbRamp, shoulderScale } from './road.js';
+import { apronInset, apronWidth, curbProfile, curbRamp, shoulderScale } from './road.js';
 
 const clamp = THREE.MathUtils.clamp;
 const mix = THREE.MathUtils.lerp;
@@ -251,7 +251,23 @@ function insertRows(values, size, steps) {
   }
 }
 
-function strip({ arcs, rubber, curvedColumns = Infinity } = {}) {
+// The far bank can extend past the center of a tight turn. A downward face
+// would distort the light on its upper neighbor when their normals combine.
+function upperFaces(p, indices) {
+  let end = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3 * indices[i], b = 3 * indices[i + 1], c = 3 * indices[i + 2];
+    const area = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[c + 2] - p[a + 2]) * (p[b] - p[a]);
+    if (area <= 0) continue;
+    indices[end++] = indices[i];
+    indices[end++] = indices[i + 1];
+    indices[end++] = indices[i + 2];
+  }
+  indices.length = end;
+  return indices;
+}
+
+function strip({ arcs, rubber, curvedColumns = Infinity, faces } = {}) {
   const positions = [], uvs = [], colors = [], normals = [], indices = [];
   const groove = rubber ? [] : null;
   let end;
@@ -266,9 +282,9 @@ function strip({ arcs, rubber, curvedColumns = Infinity } = {}) {
     vertex(track.X[i] + width * track.NX[i], track.H[i] + height, -(track.Y[i] + width * track.NY[i]), u, v, color, normal);
     if (groove) groove.push(width - rubber.offset[i], rubber.strength[i]);
   }
-  function connect(count, side = 1, spans = count - 1) {
+  function connect(count, side = 1, spans = count - 1, arc = arcs?.[end]) {
     const base = positions.length / 3 - 2 * count;
-    const arc = arcs?.[end], steps = arc?.steps ?? 1;
+    const steps = arc?.steps ?? 1;
     if (arc) {
       insertRows(positions, 3 * count, steps);
       insertRows(uvs, 2 * count, steps);
@@ -277,11 +293,20 @@ function strip({ arcs, rubber, curvedColumns = Infinity } = {}) {
       if (groove) insertRows(groove, 2 * count, steps);
       const span = 3 * count * steps;
       for (let step = 1; step < steps; step++) {
-        const t = step / steps, bow = arc.bend * t * (1 - t);
+        const t = step / steps, weight = t * (1 - t);
         for (let j = 0; j < Math.min(count, curvedColumns); j++) {
           const a = (base + j) * 3, b = a + span, p = a + step * 3 * count;
-          positions[p] -= (positions[b + 2] - positions[a + 2]) * bow;
-          positions[p + 2] += (positions[b] - positions[a]) * bow;
+          const dx = positions[b] - positions[a], dz = positions[b + 2] - positions[a + 2];
+          if (arc.bend !== undefined) {
+            const bow = arc.bend * weight;
+            positions[p] -= dz * bow;
+            positions[p + 2] += dx * bow;
+          } else {
+            // A tapered panel needs a cubic curve with the road tangent at each end.
+            const length = Math.hypot(dx, dz);
+            positions[p] += weight * ((2 * t - 1) * dx + length * mix(arc.x0, -arc.x1, t));
+            positions[p + 2] += weight * ((2 * t - 1) * dz + length * mix(arc.z0, -arc.z1, t));
+          }
         }
       }
     }
@@ -297,7 +322,7 @@ function strip({ arcs, rubber, curvedColumns = Infinity } = {}) {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     if (colors.length) g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     if (groove) g.setAttribute('groove', new THREE.Float32BufferAttribute(groove, 2));
-    g.setIndex(indices);
+    g.setIndex(faces ? faces(g.attributes.position.array, indices) : indices);
     if (normals.length) g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     else updateIndexedNormals(g);
     return g;
@@ -690,7 +715,7 @@ function edges(circuit) {
   const { scene, track: t, trackId, halfWidth, kerbWidth, wallAt, surfaces, contact, land } = circuit;
   // Keep the outer edge of the shoulder flush with the original verge.
   const { arcs, rubber } = circuit;
-  const verge = strip(), curb = strip({ arcs, rubber }), runoff = strip({ arcs, rubber });
+  const verge = strip({ faces: upperFaces }), curb = strip({ arcs, rubber }), runoff = strip({ arcs, rubber });
   const soil = [];
   const shoulder = strip({ arcs, rubber, curvedColumns: 1 }), retaining = strip({ rubber });
   let hasWall = false;
@@ -713,9 +738,11 @@ function edges(circuit) {
       const lip = Math.min(bank - .045, wall + 3);
       const bottom = Math.min(-.2, toe - t.H[i] - .5);
       const steep = bottom < -1.2 && -bottom > 1.25 * (bank - lip);
-      // At a tight apex the normals cross under the curb. Recess the grass below its outer edge.
-      const recess = t.kerb[i] ? .075 * smooth(side * t.K[i], .095, .158) : 0;
-      const vergeRows = [[edge, .009, .59], [edge + .48, -recess, .98], [wall - .6, -.025 - recess, 1],
+      // Limit the recess to the height change over half a section on the grade.
+      const grade = Math.min(.075, .5 * t.ds * Math.abs(t.HD[i]));
+      const recess = t.kerb[i] ? grade * smooth(side * t.K[i], .095, .158) : 0;
+      const grassEdge = edge + .48 * scales[i];
+      const vergeRows = [[edge, .009, .59], [grassEdge, -recess, .98], [Math.max(grassEdge + .04, wall - .6), -.025 - recess, 1],
         [wall + .04, -.035, .42], [lip, -.07, .88], [bank, bottom, .74]];
       for (const [d, h, light] of vergeRows) {
         const x = t.X[i] + side * d * t.NX[i], y = t.Y[i] + side * d * t.NY[i];
@@ -762,13 +789,17 @@ function edges(circuit) {
           curb.point(t, j, side * width, height, (offset + .15) / 1.15, v, tint);
         }
         const inner = halfWidth + kerbWidth * scales[j];
-        const outer = inner + apronWidth(circuit, j, side) * scales[j];
+        const width = apronWidth(circuit, j, side);
+        const outer = inner + width * scales[j];
         runoff.point(t, j, side * inner, .023, 0, v, tint.copy(apron).multiplyScalar(.71 * wear));
-        runoff.point(t, j, side * (outer - .16 * scales[j]), .015, .6, v, apron);
+        runoff.point(t, j, side * (outer - apronInset(width) * scales[j]), .015, .6, v, apron);
         runoff.point(t, j, side * outer, .01, .67, v, tint.copy(apron).lerp(stone, .17).multiplyScalar(.52));
       }
-      curb.connect(5, -side);
-      runoff.connect(3, -side);
+      const arc = scales[k - 1] < 1 || scales[i] < 1
+        ? { steps: 12, x0: t.TX[k - 1], z0: -t.TY[k - 1], x1: t.TX[i], z1: -t.TY[i] }
+        : arcs[i];
+      curb.connect(5, -side, 4, arc);
+      runoff.connect(3, -side, 2, arc);
     }
   }
   const concrete = receiveContact(concreteMaterial(t, rubber, surfaces.paint), contact);
@@ -824,9 +855,8 @@ function catchFence() {
 
 // Each module follows the same offset curve as the collision rail. Roll the top and end edges
 // behind the contact face so the blocks never narrow the road.
-function wallBlocks(height, { length, radius, scanSize }) {
+function wallBlocks(height, { length, radius, scanSize, depth = .45 }) {
   const mesh = strip();
-  const depth = .45;
   const corner = radius * (1 - Math.SQRT1_2);
   // Depth, height, vertical texture coordinate and occlusion.
   const shape = [
@@ -1035,6 +1065,16 @@ function barrierSections(t, side, wallAt, trackId) {
     a.length = a.base.distanceTo(b.base);
     distance += a.length;
   }
+  // A folded steel panel cannot turn a square corner. Wrap both sides of a hairpin tip in padding.
+  for (let i = 0; i < sections.length; i++) {
+    const a = sections[(i + sections.length - 1) % sections.length];
+    const b = sections[i], c = sections[(i + 1) % sections.length];
+    const dx = (b.base.x - a.base.x) / a.length, dz = (b.base.z - a.base.z) / a.length;
+    const ex = (c.base.x - b.base.x) / b.length, ez = (c.base.z - b.base.z) / b.length;
+    if (dx * ex + dz * ez > .15 || side * (dx * ez - dz * ex) >= 0) continue;
+    a.wall = b.wall = true;
+    b.normal.set(side * (dz + ez), 0, -side * (dx + ex)).normalize();
+  }
   return { sections, repeats: Math.round(distance / 4) / distance };
 }
 
@@ -1150,9 +1190,9 @@ function barriers({ scene, track: t, trackId, wallAt, halfWidth, kerbWidth, surf
   const rails = strip(), fences = strip(), posts = [], cones = [];
   const colors = finish[trackId].curb.map(color => new THREE.Color(color));
   const concrete = new THREE.Color('#bec0be');
-  const h = .91 * (trackId === 'michigan' ? .78 : 1);
+  const scale = trackId === 'michigan' ? .78 : 1, h = .91 * scale;
   const pit = wallBlocks(h, { length: 2, radius: .017, scanSize: 1.805 });
-  const impact = wallBlocks(h, { length: 1, radius: .045 });
+  const impact = wallBlocks(h, { length: 1, radius: .045, depth: .45 * scale });
   const wallColor = panel => panel.start ? concrete : colors[Math.floor(panel.k / 2) % colors.length];
   for (const side of [-1, 1]) {
     const { sections, repeats } = barrierSections(t, side, wallAt, trackId);

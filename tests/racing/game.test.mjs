@@ -785,6 +785,23 @@ test('Ridge time trial', async t => {
     await panorama.dispose();
   });
 
+  await t.test('The padding follows both sharp rail ends at the Michigan slalom', async () => {
+    const gaps = await page.evaluate(() => {
+      const { scene, T } = window.__racing;
+      const { position } = scene.getObjectByName('Impact').geometry.attributes;
+      return [[1, 187], [-1, 193]].map(([side, i]) => {
+        const width = T.edges.wallAt(i, side) * side;
+        const x = T.X[i] + width * T.NX[i], z = -T.Y[i] - width * T.NY[i];
+        let gap = Infinity;
+        for (let j = 0; j < position.count; j++) {
+          gap = Math.min(gap, Math.hypot(position.getX(j) - x, position.getZ(j) - z));
+        }
+        return gap;
+      });
+    });
+    for (const gap of gaps) assert.ok(gap < .045);
+  });
+
   await t.test('The chase camera rises above the inside rail at the Michigan hairpin', async () => {
     await key('Escape');
     await page.evaluate(() => {

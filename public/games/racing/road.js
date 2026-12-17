@@ -70,15 +70,32 @@ export function apronWidth(circuit, i, side) {
   return Math.min(wallAt(i, side) - halfWidth - kerbWidth - .32, .56 + outside * (trackId === 'spa' ? 1.55 : .74));
 }
 
+// The apron can be narrower than the nominal 16 cm edge strip.
+export function apronInset(width) {
+  return Math.min(.16, width * .5);
+}
+
 // At a hairpin, the normals of two consecutive sections can meet inside the apron.
 // Taper only the painted shoulder. The road width stays the same.
 export function shoulderScale(circuit, side) {
   const { track: { N, X, Y, TX, TY }, halfWidth, kerbWidth } = circuit;
   const scale = new Float32Array(N).fill(1);
-  function limit(i, radius) {
+  function limit(i, radius, step) {
     const width = kerbWidth + apronWidth(circuit, i, side);
-    if (radius < halfWidth + width + .06) {
-      scale[i] = Math.min(scale[i], Math.max(.1, (radius - halfWidth - .06) / width));
+    if (radius >= halfWidth + width + .06) return;
+    const minimum = Math.max(.1, (radius - halfWidth - .06) / width);
+    scale[i] = Math.min(scale[i], minimum);
+    // Taper over four meters of the inside road edge. Its length can differ from the centerline.
+    let distance = 0, a = i;
+    for (let k = 1; k < N; k++) {
+      const b = (a + step + N) % N;
+      const dx = X[b] - X[a] - side * halfWidth * (TY[b] - TY[a]);
+      const dy = Y[b] - Y[a] + side * halfWidth * (TX[b] - TX[a]);
+      distance += Math.hypot(dx, dy);
+      const t = distance / 4;
+      if (t >= 1) break;
+      scale[b] = Math.min(scale[b], minimum + (1 - minimum) * t * t * (3 - 2 * t));
+      a = b;
     }
   }
   for (let i = 0; i < N; i++) {
@@ -86,8 +103,8 @@ export function shoulderScale(circuit, side) {
     const turn = side * (TX[i] * TY[j] - TY[i] * TX[j]);
     if (turn <= 0) continue;
     const dx = X[j] - X[i], dy = Y[j] - Y[i];
-    limit(i, (dx * TX[j] + dy * TY[j]) / turn);
-    limit(j, (dx * TX[i] + dy * TY[i]) / turn);
+    limit(i, (dx * TX[j] + dy * TY[j]) / turn, -1);
+    limit(j, (dx * TX[i] + dy * TY[i]) / turn, 1);
   }
   return scale;
 }
@@ -191,8 +208,9 @@ export function surfaceHeight(circuit, projection, x, y) {
     }
     const width = (1 - t) * apronWidth(circuit, i0, side) + t * apronWidth(circuit, i1, side);
     const edge = offset - kerbWidth;
-    if (edge < width - .16) return h + .023 - .008 * edge / (width - .16);
-    if (edge <= width) return h + .01 + .005 * (width - edge) / .16;
+    const inset = apronInset(width);
+    if (edge < width - inset) return h + .023 - .008 * edge / (width - inset);
+    if (edge <= width) return h + .01 + .005 * (width - edge) / inset;
   }
   if (offset <= 0) return h + .02;
   if (offset <= .35) return h + .02 - .011 * offset / .35;
