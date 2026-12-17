@@ -2727,11 +2727,52 @@ function prepareMenuFrame() {
   } else if (surfaces.probe.image.width > 1) {
     prepareShaders();
     if (!optics.prepared) prepareFrame = requestAnimationFrame(prepareMenuFrame);
+    else if (menuActive() && renderer.extensions.has('EXT_color_buffer_float')) {
+      prepareFrame = requestAnimationFrame(prepareCarBuffers);
+    }
   }
 }
 function prepareShaders() {
   if (!scene.environment) circuitLight.update(camera, car3.g.position);
   optics.prepare(scene);
+}
+function canPrepareBuffers() {
+  return G.mode === 'title' && !pendingStart && isGameVisible() && menuActive() && sceneReady() && optics.prepared;
+}
+// The first draw uploads the vertex buffers and links the shadow shaders. Use two small targets on separate frames.
+function prepareCarBuffers() {
+  if (!canPrepareBuffers()) return;
+  if (surfaces.decoding) {
+    prepareFrame = requestAnimationFrame(prepareCarBuffers);
+    return;
+  }
+  try {
+    carShadow.draw(car3, circuitLight.sun, 32, floodlights);
+  } finally {
+    carShadow.release();
+  }
+  prepareFrame = requestAnimationFrame(prepareCircuitBuffers);
+}
+function prepareCircuitBuffers() {
+  if (!canPrepareBuffers()) return;
+  const view = camera.clone();
+  view.position.set(-3, 1.8, 4).add(car3.g.position);
+  view.lookAt(car3.g.position);
+  const target = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType });
+  const previous = renderer.getRenderTarget();
+  const { autoUpdate, needsUpdate } = renderer.shadowMap;
+  try {
+    circuitLight.update(view, car3.g.position, 32);
+    renderer.shadowMap.needsUpdate = true;
+    renderer.setRenderTarget(target);
+    renderer.render(scene, view);
+  } finally {
+    renderer.setRenderTarget(previous);
+    renderer.shadowMap.autoUpdate = autoUpdate;
+    renderer.shadowMap.needsUpdate = needsUpdate;
+    target.dispose();
+    circuitLight.release();
+  }
 }
 function prepareRun(start) {
   if (pendingStart) return;

@@ -417,13 +417,27 @@ test('A prepared full-screen race uses the first available display frame', async
     renderer.initTexture = texture => texture.onUpdate?.(texture);
     renderer.compile = () => new Set();
     window.displays = [];
+    window.menuTargets = [];
     renderer.render = object => {
-      if (object === game.scene && !renderer.getRenderTarget()) window.displays.push(game.G.mode);
+      const target = renderer.getRenderTarget();
+      if (object === game.scene && !target) window.displays.push(game.G.mode);
+      if (game.G.mode === 'title' && target) {
+        window.menuTargets.push([object === game.car3.g ? 'car' : 'scene', target.width, performance.now()]);
+      }
     };
     await document.documentElement.requestFullscreen();
   });
   await page.clock.runFor(2100);
   assert.deepEqual(await page.evaluate(() => window.displays), []);
+  const state = await page.evaluate(() => {
+    const { renderer } = window.__racing;
+    return { targets: window.menuTargets, width: renderer.domElement.width, restored: !renderer.getRenderTarget() };
+  });
+  assert.equal(state.width, 1);
+  assert.ok(state.restored);
+  assert.deepEqual(state.targets.map(([name]) => name), ['car', 'scene']);
+  assert.ok(state.targets.every(([, width]) => width <= 32));
+  assert.ok(state.targets[0][2] < state.targets[1][2]);
   await page.locator('#goBtn').click();
   await page.clock.runFor(16);
   assert.deepEqual(await page.evaluate(() => window.displays), ['countdown']);
