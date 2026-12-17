@@ -47,6 +47,8 @@ The terrain maps for Spa, Donington, Monza, and Michigan use [Copernicus elevati
 The `*-hills.webp` files adapt the scale, elevation, direction, vegetation, and light for each course.
 They show the regional landscape at the scale of the game.
 
+The [Michigan infield photograph by tequilamike](https://commons.wikimedia.org/wiki/File:Infield_and_front_stretch_grandstand.jpg) shows the dark glass and the exposed stairs at the end of the press box.
+
 [Copernicus elevation data license](https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf#page=23)
 
 > produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.

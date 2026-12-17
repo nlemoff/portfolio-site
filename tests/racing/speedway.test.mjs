@@ -3,9 +3,11 @@ import { test } from 'node:test';
 import * as THREE from '../../public/games/vendor/three.module.min.js';
 import { buildSpeedway } from '../../public/games/racing/speedway.js';
 
+const groundHeight = (x, y) => .3 * Math.sin(x / 174) + y / 500;
+
 function speedway() {
   const scene = new THREE.Scene(), clearings = [];
-  buildSpeedway({ scene, land: { groundHeight: (x, y) => .3 * Math.sin(x / 174) + y / 500 } }, clearings);
+  buildSpeedway({ scene, land: { groundHeight } }, clearings);
   return { scene, occupied: (x, z, radius) => clearings.some(inside => inside(x, -z, radius)) };
 }
 
@@ -31,6 +33,24 @@ test('The speedway keeps tree crowns off both decks and leaves the infield clear
   }
 });
 
+test('Four columns support each press box staircase from the ground to the roof', () => {
+  const { scene } = speedway();
+  const frame = scene.getObjectByName('Raking beams and stairs');
+  const matrix = new THREE.Matrix4(), top = new THREE.Vector3(), base = new THREE.Vector3();
+  let left = 0, right = 0;
+  for (let i = 0; i < frame.count; i++) {
+    frame.getMatrixAt(i, matrix);
+    top.set(0, .5, 0).applyMatrix4(matrix);
+    base.set(0, -.5, 0).applyMatrix4(matrix);
+    if (top.y < 40 || top.y - base.y < 30) continue;
+    assert.ok(base.y <= groundHeight(base.x, -base.z));
+    if (base.x < 0) left++;
+    else right++;
+  }
+  assert.equal(left, 4);
+  assert.equal(right, 4);
+});
+
 test('The outer ends of each bleacher row meet the next bay on the bend', () => {
   const { scene } = speedway();
   const left = new THREE.Matrix4(), right = new THREE.Matrix4();
@@ -49,4 +69,34 @@ test('The outer ends of each bleacher row meet the next bay on the bend', () => 
       }
     }
   }
+});
+
+test('Each row uses separate parts of the same texture for the seat backs and walkways', () => {
+  const { scene } = speedway();
+  for (const name of ['Lower bleachers', 'Upper bleachers']) {
+    const { uv } = scene.getObjectByName(name).geometry.attributes;
+    for (let i = 0; i < uv.count; i += 8) {
+      assert.ok(uv.getY(i) < uv.getY(i + 2));
+      assert.equal(uv.getY(i + 2), uv.getY(i + 4));
+      assert.ok(uv.getY(i + 4) < uv.getY(i + 6));
+      assert.ok(uv.getY(i + 6) <= 1);
+    }
+  }
+});
+
+test('The press box has individual panes and the speedway still needs four draws', () => {
+  const { scene } = speedway();
+  const panes = scene.getObjectByName('Press suites');
+  const tint = new THREE.Color(), colors = new Set();
+  const size = new THREE.Vector3(), matrix = new THREE.Matrix4();
+  for (let i = 0; i < panes.count; i++) {
+    panes.getMatrixAt(i, matrix);
+    size.setFromMatrixScale(matrix);
+    assert.ok(size.x > 2 && size.x < 3);
+    assert.ok(size.y > 2 && size.y < 3);
+    panes.getColorAt(i, tint);
+    colors.add(tint.getHex());
+  }
+  assert.ok(colors.size > 2);
+  assert.equal(scene.getObjectByName('Infield speedway').children.length, 4);
 });
