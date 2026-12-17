@@ -2805,3 +2805,43 @@ test('A partial wheel code cannot replace a calibrated pedal', async t => {
   assert.match(await page.locator('#suCodeMsg').textContent(), /Invalid setup code/);
   assert.deepEqual(await state(), calibrated);
 });
+
+test('Each suspension mount finds the same face in a short section of the full body', async t => {
+  const page = await openGame(t);
+  const results = await page.evaluate(async () => {
+    const { Raycaster } = await import('three');
+    const { applyCar, rebuildCar, CARS } = window.__racing;
+    const intersect = Raycaster.prototype.intersectObject;
+    const results = [];
+    try {
+      for (const id of Object.keys(CARS)) {
+        const shells = new Set();
+        let tests = 0, differences = 0;
+        Raycaster.prototype.intersectObject = function (shell, recursive) {
+          const local = intersect.call(this, shell, recursive);
+          const geometry = shell.geometry;
+          const { start, count } = geometry.drawRange;
+          if (count >= geometry.index.count) return local;
+          tests++;
+          shells.add(geometry);
+          geometry.setDrawRange(0, Infinity);
+          const full = intersect.call(this, shell, recursive);
+          geometry.setDrawRange(start, count);
+          if (!local.length || local[0].faceIndex !== full[0].faceIndex) differences++;
+          return local;
+        };
+        applyCar(id);
+        rebuildCar();
+        results.push({ id, tests, differences, restored: [...shells].every(g => g.drawRange.start === 0 && g.drawRange.count === Infinity) });
+      }
+    } finally {
+      Raycaster.prototype.intersectObject = intersect;
+    }
+    return results;
+  });
+  for (const result of results) {
+    assert.ok(result.tests > 0, result.id);
+    assert.equal(result.differences, 0, result.id);
+    assert.ok(result.restored, result.id);
+  }
+});

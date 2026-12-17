@@ -776,25 +776,24 @@ function fitCuff(geometry) {
   const mask = new THREE.Vector3(-.56, -.83, .02).normalize();
   const p = new THREE.Vector3(), n = new THREE.Vector3(), dn = new THREE.Vector3();
   geometry.morphTargetsRelative = true;
-  geometry.morphAttributes.position = [];
-  geometry.morphAttributes.normal = [];
-  for (let axis = 0; axis < 3; axis++) {
-    const offset = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
-    const tilt = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
-    for (let i = 0; i < position.count; i++) {
-      p.fromBufferAttribute(position, i);
-      const depth = p.dot(mask);
-      if (depth <= 0 || p.x >= .035) continue;
-      // Ramp the strain over 7 mm. Its integral gives the displacement.
-      const strain = Math.min(depth / .007, 1);
-      offset.array[3 * i + axis] = strain * (depth - .0035 * strain);
-      n.fromBufferAttribute(normal, i);
+  const target = () => new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+  const offsets = [target(), target(), target()], tilts = [target(), target(), target()];
+  geometry.morphAttributes.position = offsets;
+  geometry.morphAttributes.normal = tilts;
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i);
+    const depth = p.dot(mask);
+    if (depth <= 0 || p.x >= .035) continue;
+    // Ramp the strain over 7 mm. Its integral gives the displacement.
+    const strain = Math.min(depth / .007, 1);
+    const offset = strain * (depth - .0035 * strain);
+    n.fromBufferAttribute(normal, i);
+    for (let axis = 0; axis < 3; axis++) {
+      offsets[axis].array[3 * i + axis] = offset;
       dn.copy(n).multiplyScalar(mask.getComponent(axis)).addScaledVector(mask, -n.getComponent(axis));
       dn.multiplyScalar(strain);
-      tilt.setXYZ(i, dn.x, dn.y, dn.z);
+      tilts[axis].setXYZ(i, dn.x, dn.y, dn.z);
     }
-    geometry.morphAttributes.position.push(offset);
-    geometry.morphAttributes.normal.push(tilt);
   }
 }
 

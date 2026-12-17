@@ -6,11 +6,10 @@ const polar = (r, a) => new THREE.Vector2(r * Math.cos(a), r * Math.sin(a));
 // A link and each sprocket use one finish. Vertex colors distinguish the cut edges and the fasteners.
 function machining() {
   const xyz = [], normals = [], rgb = [], index = [], shifts = [];
-  const tint = new THREE.Color();
   function vertex(x, y, z, nx, ny, nz, color, shift = 0) {
     xyz.push(x, y, z);
     normals.push(nx, ny, nz);
-    tint.setHex(color).toArray(rgb, rgb.length);
+    color.toArray(rgb, rgb.length);
     shifts.push(shift);
     return shifts.length - 1;
   }
@@ -19,7 +18,8 @@ function machining() {
     if (c !== d) index.push(a, c, d);
   }
   // Generate both bevels and the wall of each opening. Keep the large faces flat.
-  function plate(outside, windows, z, half, bevel, face, edge, shift = 0) {
+  function plate(outside, windows, z, half, bevel, faceColor, edgeColor, shift = 0) {
+    const face = new THREE.Color(faceColor), edge = new THREE.Color(edgeColor);
     const base = shifts.length, contours = [outside, ...windows];
     const inset = contours.map(loop => {
       if (THREE.ShapeUtils.isClockWise(loop) !== (loop !== outside)) loop.reverse();
@@ -48,7 +48,8 @@ function machining() {
   function lathe(x, y, segments, profile) {
     let before;
     for (let i = 0; i < profile.length; i++) {
-      const [r, z, color] = profile[i];
+      const [r, z, value] = profile[i];
+      const color = new THREE.Color(value);
       const a = profile[Math.max(0, i-1)], b = profile[Math.min(profile.length-1, i+1)];
       const start = Math.atan2(z - a[1], r - a[0]), end = Math.atan2(b[1] - z, b[0] - r);
       const angle = !i ? end : i === profile.length-1 ? start :

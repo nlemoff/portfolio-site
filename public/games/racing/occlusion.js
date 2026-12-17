@@ -13,6 +13,10 @@ function rigidParts(body, driver) {
   return parts;
 }
 
+function hashIndices(indices, add) {
+  for (let i = 0; i < indices.length; i++) add(indices[i]);
+}
+
 // Check the triangle order and the positions of the batches before we assign samples to vertices.
 function layout(parts) {
   let hash = 2166136261, count = 0;
@@ -24,9 +28,7 @@ function layout(parts) {
     count += position.count;
     add(position.count);
     add(geometry.index?.count ?? 0);
-    if (geometry.index) {
-      for (const index of geometry.index.array) add(index);
-    }
+    if (geometry.index) hashIndices(geometry.index.array, add);
     // A prime stride samples all axes. Offset the grid to avoid common dimension boundaries.
     for (let i = 0; i < position.array.length; i += 29) add(Math.floor(256 * position.array[i] + .371));
   }

@@ -287,8 +287,9 @@ function monocoque(parent, VP, m, tip) {
   const cowl = 5 * subdivisions, rim = 7;
   const coords = profile.slice(1).reverse().map(([w,y,d]) => [-w,y,-d]).concat(profile);
   const center = profile.length - 1, n = coords.length;
-  const xyz = [], uv = [], indices = [], edge = [];
+  const xyz = [], uv = [], indices = [], edge = [], rows = [];
   for (const [i, [x, w, low, high]] of sections.entries()) {
+    rows.push({ x: Math.fround(x), start: indices.length });
     // Wrap the paint around the shoulder instead of compressing it into the last few millimeters.
     const along = VP.id !== 'sn3' && x > tip - .034 ? x + (.135 - w) * .8 : x;
     for (const [j, [z, y, dist]] of coords.entries()) {
@@ -315,7 +316,7 @@ function monocoque(parent, VP, m, tip) {
       normal.setXYZ(b, x / length, y / length, 0);
     }
   }
-  const tub = mesh(parent, shell, m.shell);
+  const tub = { shell: mesh(parent, shell, m.shell), rows };
   for (const i of [0, cowl]) {
     const [x, w, low, high] = sections[i];
     const ring = i === 0 ? [...coords.slice(0, center - rim + 1), ...coords.slice(center + rim)] : coords;
@@ -919,10 +920,29 @@ function undertray(parent, VP, m) {
 
 const mountingPlate = lathe([[.019,-.005], [.019,.003], [.017,.005], [.012,.005], [.011,.001]], 12);
 
-// Intersect each link with the unposed shell once. The two flanges then move with the chassis.
+function linkIntersection({ shell, rows }, inner, outer) {
+  const start = point(outer), axis = point(inner).sub(start);
+  const length = axis.length();
+  const ray = new THREE.Raycaster(start, axis.normalize());
+  // The first hit must lie between the two ends of the link. Otherwise, test the full shell.
+  const left = Math.min(inner[0], outer[0]), right = Math.max(inner[0], outer[0]);
+  let first = 0, last = rows.length - 1;
+  while (first + 1 < last && rows[first + 1].x < left) first++;
+  while (last > first + 1 && rows[last - 1].x > right) last--;
+  const geometry = shell.geometry;
+  try {
+    geometry.setDrawRange(rows[first].start, rows[last].start - rows[first].start);
+    const hit = ray.intersectObject(shell, false)[0];
+    if (hit && hit.distance <= length) return hit;
+  } finally {
+    geometry.setDrawRange(0, Infinity);
+  }
+  return ray.intersectObject(shell, false)[0];
+}
+
+// Fit both flanges to the shell before the chassis moves.
 function shellMount(body, tub, m, inner, outer) {
-  const ray = new THREE.Raycaster(point(outer), point(inner).sub(point(outer)).normalize());
-  const hit = ray.intersectObject(tub, false)[0];
+  const hit = linkIntersection(tub, inner, outer);
   const center = hit.point, normal = hit.normal.normalize();
   const tangent = new THREE.Vector3().crossVectors(up, normal).normalize();
   const plate = mesh(body, mountingPlate, m.chassis, center.toArray());
