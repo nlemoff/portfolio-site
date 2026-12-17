@@ -101,6 +101,18 @@ test('The guide omits the next faster apex while the driver must still brake at 
   assert.equal(cue.target, 0);
 });
 
+test('A steering correction at launch does not exhaust the available tire grip', () => {
+  const run = setup('spa', 'mapped');
+  const { line, car } = run;
+  setPosition(run, line.N - 17, 1.4);
+  const launch = readGuidance(line, car, 0);
+  assert.equal(launch.action, 'power');
+  car.ay = 1.5;
+  assert.equal(readGuidance(line, car, .4, launch).action, 'power');
+  car.kap[3] = .4;
+  assert.equal(readGuidance(line, car, .5, launch).reason, 'Wheelspin');
+});
+
 test('The guide waits for lateral load to fall before it calls for power on exit', () => {
   const run = setup('spa', 'mapped');
   const { line, car } = run;

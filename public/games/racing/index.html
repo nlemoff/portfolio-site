@@ -1731,9 +1731,12 @@ function lapSim(out, E = envFor(VP.id)) {
   if (out === RL) {
     // With the pedals up, both the wheels and the motor rotor slow with the car.
     const rollingMass = m + (4 * J_WHEEL + J_MOTOR * VP.G ** 2) / VP.rw ** 2;
+    // At low speed, steering lock limits the measured lateral acceleration.
+    // Estimate tire grip at the speed where full lock can reach the friction limit.
+    const gripSpeed = Math.sqrt(VP.mu * g * VP.L / Math.tan(DELTA_MAX));
     out.guide = buildGuidance(RL, {
       top: vcap, distanceAt: distance, rearOffset: VP.b,
-      lateral: (v, k) => envAt(E.lat, v) * capacity(v, k),
+      lateral: (v, k) => envAt(E.lat, Math.max(v, gripSpeed)) * capacity(v, k),
       acceleration: v => envAt(E.acc, v),
       coast(v, k) {
         const load = Math.max(0, m * normal(v, k) + AIR * VP.ClA * v * v);
