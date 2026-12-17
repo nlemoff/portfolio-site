@@ -767,6 +767,44 @@ function bankSections(circuit, side) {
   return bank ?? track;
 }
 
+// The narrow breaks between curbs have a drain in the concrete shoulder.
+// Use the existing shoulder for tire contact. Only the grate sits above it.
+function addDrain(grates, track, i, halfWidth, side) {
+  const { ds, N, X, Y, H, NX, NY } = track;
+  const iron = new THREE.Color(0x525354), lip = new THREE.Color(0x898781);
+  const shadow = new THREE.Color(0x1a1e20);
+  function row(along, left, right, lift, color) {
+    const j = (i + (along < 0 ? N - 1 : 1)) % N;
+    const t = Math.abs(along) / ds;
+    for (const d of [left, right]) {
+      const width = side * (halfWidth + d);
+      const x = mix(X[i] + width * NX[i], X[j] + width * NX[j], t);
+      const z = -mix(Y[i] + width * NY[i], Y[j] + width * NY[j], t);
+      const h = mix(H[i], H[j], t) + mix(.02, .009, d / .35);
+      grates.vertex(x, h + lift, z, along, d, color);
+    }
+  }
+  function plate(a, b, inner, outer, lift, color) {
+    row(a, inner, outer, lift, color);
+    row(b, inner, outer, lift, color);
+    grates.connect(2, -side);
+  }
+  plate(-.56, .56, .032, .318, .001, shadow);
+  for (const start of [-.55, 0]) {
+    for (const d of [.04, .165, .29]) plate(start, start + .544, d, d + .02, .004, iron);
+    for (let slot = 0; slot < 14; slot++) {
+      const x = start + slot * .04;
+      for (const d of [.06, .185]) {
+        row(x, d, d + .105, .001, shadow);
+        row(x + .004, d, d + .105, .004, lip);
+        grates.connect(2, -side);
+        row(x + .024, d, d + .105, .004, iron);
+        grates.connect(2, -side);
+      }
+    }
+  }
+}
+
 function edges(circuit) {
   const { scene, track: t, trackId, halfWidth, kerbWidth, wallAt, surfaces, contact, land } = circuit;
   // Keep the outer edge of the shoulder flush with the original verge.
@@ -774,7 +812,7 @@ function edges(circuit) {
   const verge = strip({ faces: upperFaces }), curb = strip({ arcs, rubber }), runoff = strip({ arcs, rubber });
   const soil = [];
   const shoulder = strip({ arcs, rubber, curvedColumns: 1 }), retaining = strip({ rubber });
-  let hasWall = false;
+  let hasWall = false, grates;
   const palette = finish[trackId].curb.map(color => new THREE.Color(color));
   const [r, g, b] = finish[trackId].turf;
   const stone = new THREE.Color('#999789'), apron = new THREE.Color(finish[trackId].apron);
@@ -790,7 +828,13 @@ function edges(circuit) {
       const i = k % t.N, wall = wallAt(i, side);
       const edge = halfWidth + .35 * scales[i];
       const shade = .96 + .07 * Math.sin(i * .4) + .09 * Math.sin(i * .095);
-      const paved = t.kerb[i] ? halfWidth + (kerbWidth + apronWidth(circuit, i, side)) * scales[i] : edge;
+      // Keep a continuous strip of worn earth across one or two missing curb samples.
+      const previousCurb = t.kerb[(i + t.N - 1) % t.N];
+      const nextCurb = t.kerb[(i + 1) % t.N];
+      const drain = !t.kerb[i] && previousCurb && (nextCurb || t.kerb[(i + 2) % t.N]);
+      const gap = drain || (nextCurb && t.kerb[(i + t.N - 2) % t.N]);
+      if (drain && k < t.N) addDrain(grates ??= strip(), t, i, halfWidth, side);
+      const paved = t.kerb[i] || gap ? halfWidth + (kerbWidth + apronWidth(circuit, i, side)) * scales[i] : edge;
       const traffic = smooth(side * rubber.offset[i], halfWidth * .31, halfWidth - .78);
       const wear = (.11 + .43 * traffic) * (1 + .32 * Math.sin(i * .49 + side) + .24 * Math.sin(i * 1.3));
       const bank = land.bankAt(i, side);
@@ -870,6 +914,7 @@ function edges(circuit) {
   const turf = receiveContact(vergeMaterial(surfaces), contact);
   const parts = [[verge, turf, 'Verge'], [shoulder, concrete, 'Shoulder'], [runoff, concrete, 'Apron'], [curb, concrete, 'Curb']];
   if (hasWall) parts.push([retaining, concrete, 'Retaining wall']);
+  if (grates) parts.push([grates, new THREE.MeshLambertMaterial({ vertexColors: true }), 'Drain grates']);
   for (const [part, material, name] of parts) {
     const mesh = new THREE.Mesh(part.geometry(), material);
     if (part === verge) mesh.geometry.setAttribute('shoulder', new THREE.Float32BufferAttribute(soil, 3));

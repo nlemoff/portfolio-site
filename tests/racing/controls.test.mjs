@@ -597,6 +597,33 @@ test('The verge at the Spa hairpin meets the rail below the upper bank', async t
   assert.ok(Math.abs(result.apron - result.verge) < .015);
 });
 
+test('The drains sit above the concrete shoulder without a change to tire contact', async t => {
+  const page = await openGame(t);
+  for (const track of ['spa', 'ridge']) {
+    await page.locator(`[data-track="${track}"]`).click();
+    await page.locator('#watchSim').click();
+    await page.clock.runFor(80);
+    const result = await page.evaluate(async () => {
+      const { pavedHeight } = await import('./road.js');
+      const { scene, T } = window.__racing;
+      const { position, normal } = scene.getObjectByName('Drain grates').geometry.attributes;
+      const materials = new Set();
+      let min = Infinity, max = -Infinity;
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i), y = -position.getZ(i);
+        const height = position.getY(i) - pavedHeight(scene, x, y);
+        materials.add(T.surfaceAt(x, y));
+        min = Math.min(min, height);
+        max = Math.max(max, height);
+      }
+      return { materials: [...materials], min, max, normals: normal.array.every(Number.isFinite) };
+    });
+    assert.deepEqual(result.materials, ['road']);
+    assert.ok(result.normals && result.min > 0 && result.max < .005);
+    await page.locator('#exitReplay').click();
+  }
+});
+
 test('The brake holds the car on a hill and the car rolls freely in either gear', async t => {
   const page = await openGame(t);
   await page.locator('[data-track="spa"]').click();
