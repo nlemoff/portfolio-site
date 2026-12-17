@@ -803,10 +803,14 @@ function trackH(s) { const f = ((s % T.L) + T.L) % T.L / T.ds, i = Math.floor(f)
 function pitJunction(pit, offset, i, j, t) {
   // Across the unmarked pavement, change from the track to the pit lane
   // before the car reaches the divider. Both paths use the same timing line.
-  const blend = smooth(HALF_W, HALF_W + 3.5, offset);
-  if (blend === 1) return;
   const main = (i + t) * T.ds;
   const distance = main > T.L / 2 ? main - T.L : main;
+  // A pit gate crosses the main road at a small angle. Match the road
+  // along that whole cross section, including the outside of the curb.
+  const fromStart = distance + (T.N - T.pit.start) * T.ds;
+  const toEnd = T.pit.end * T.ds - distance;
+  const blend = smooth(HALF_W, HALF_W + 3.5, offset) * smooth(0, 5, Math.min(fromStart, toEnd));
+  if (blend === 1) return;
   const sample = values => lerp(values[i], values[j], t);
   pit.main = lerp(distance, pit.main, blend);
   pit.h = lerp(sample(T.H), pit.h, blend);
@@ -836,7 +840,7 @@ function project(x, y, hint, win) {
   const nx = lerp(T.NX[i0], T.NX[i1], t), ny = lerp(T.NY[i0], T.NY[i1], t);
   // The pit exit at Spa bypasses the hairpin. Use its own tangent and
   // elevation, but keep a continuous lap distance for the timer and replay.
-  if (T.pit && (x - px) ** 2 + (y - py) ** 2 > HALF_W ** 2) {
+  if (T.pit && (i0 >= T.pit.start || i0 < T.pit.end) && (x - px) ** 2 + (y - py) ** 2 > HALF_W ** 2) {
     const pit = T.pit.project(x, y);
     if (pit) {
       pitJunction(pit, Math.hypot(x - px, y - py), i0, i1, t);
@@ -1411,7 +1415,7 @@ function advanceCar(dt, inp, free) {
   for (let i = 0; i < 4; i++) {
     const wx = c.x + WX[i] * cp - WY[i] * sp, wy = c.y + WX[i] * sp + WY[i] * cp; c.wp[i][0] = wx; c.wp[i][1] = wy;
     const dw = c.d + (WX[i] * cp - WY[i] * sp) * p.nx + (WX[i] * sp + WY[i] * cp) * p.ny, ad = Math.abs(dw);
-    const hasK = !p.pit && T.kerb[p.idx];
+    const hasK = !p.pit?.separate && T.kerb[p.idx];
     // Keep the original track limits even when the tire is on a paved apron.
     const outside = ad > HALF_W + (hasK ? KERB_W : 0.35);
     if (!outside) allOff = false;

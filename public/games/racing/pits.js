@@ -112,7 +112,7 @@ function laneSections(track, data, gates, site) {
     const a = rows[Math.max(0, i - 1)], b = rows[Math.min(last, i + 1)];
     rows[i].curvature = (b.grade - a.grade) / (b.s - a.s) / (1 + rows[i].grade ** 2) ** 1.5;
   }
-  return rows;
+  return { rows, progress };
 }
 
 export function lanePoint(row, d) {
@@ -120,7 +120,7 @@ export function lanePoint(row, d) {
 }
 
 // Keep the query local. Most wheel contacts have no pit candidates.
-function laneProjection(rows, side) {
+function laneProjection(rows, side, progress) {
   const cells = new Map();
   const cell = v => Math.floor(v / 16);
   for (let i = 0; i + 1 < rows.length; i++) {
@@ -143,7 +143,9 @@ function laneProjection(rows, side) {
       // point on a chord can stay at one end as the car rounds a bend.
       const from = (x - a.x) * a.ny - (y - a.y) * a.nx;
       const to = (b.x - x) * b.ny - (b.y - y) * b.nx;
-      if ((from < 0 && i > 0) || (to < 0 && i + 2 < rows.length)) continue;
+      // Only clearance checks can extend past the ends of the lane.
+      if (from < 0 && (i > 0 || !margin)) continue;
+      if (to < 0 && (i + 2 < rows.length || !margin)) continue;
       const u = fraction(from, 0, from + to);
       const d = (x - a.x - u * dx) ** 2 + (y - a.y - u * dy) ** 2;
       if (d < best) { best = d; k = i; t = u; }
@@ -156,8 +158,10 @@ function laneProjection(rows, side) {
     const d = nx * (x - mix(a.x, b.x, t)) + ny * (y - mix(a.y, b.y, t));
     const width = d * side > 0 ? mix(a.outside, b.outside, t) : a.inside;
     if (best > (width + margin) ** 2) return null;
+    // A timing line can fall between rows where the distance scale changes.
+    const s = mix(a.s, b.s, t);
     return {
-      s: mix(a.s, b.s, t), main: mix(a.main, b.main, t), d, nx, ny,
+      s, main: between(progress, s), d, nx, ny,
       h: mix(a.h, b.h, t), grade: mix(a.grade, b.grade, t), curvature: mix(a.curvature, b.curvature, t),
       separate: t < .5 ? a.separate : b.separate,
     };
@@ -167,10 +171,10 @@ function laneProjection(rows, side) {
 export function createPitLane(track, id, data) {
   const { survey } = data, site = facilities[id];
   const gates = divider(track, survey, site);
-  const rows = laneSections(track, data, gates, site);
+  const { rows, progress } = laneSections(track, data, gates, site);
   const straight = rows.filter(row => row.s >= survey.entry - 8 && row.s <= survey.exit);
   const heights = straight.map(row => [row.x - track.X[0], row.h + .02]);
-  const project = laneProjection(rows, site.side);
+  const project = laneProjection(rows, site.side, progress);
   function building(x, y, margin) {
     const along = x - track.X[0], across = (y - track.Y[0]) * site.side;
     if (along > site.garage[0] - margin && along < site.garage[2] + margin &&

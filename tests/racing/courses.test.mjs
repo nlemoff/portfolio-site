@@ -57,6 +57,11 @@ test('Each pit lane joins the circuit at road height and has its own timing line
     assert.ok(gate.separate && gate.main < 2);
     assert.ok(pit.side * (gate.y - track.Y[0]) > 9);
     assert.ok(pit.entry < pit.finish && pit.finish < pit.exit);
+    const before = pit.rows[pit.rows.indexOf(gate) - 1];
+    const fraction = (pit.finish - before.s) / (gate.s - before.s);
+    const x = before.x + fraction * (gate.x - before.x);
+    const y = before.y + fraction * (gate.y - before.y);
+    assert.ok(Math.abs(pit.project(x, y).main) < .001, id + ' timing line');
     assert.equal(pit.project(track.X[0], track.Y[0]), null);
     let previous = -Infinity;
     for (const row of pit.rows) {
@@ -65,6 +70,30 @@ test('Each pit lane joins the circuit at road height and has its own timing line
       assert.ok(Math.abs(at.grade) < .08);
       assert.ok(at.main >= previous, id + ' at ' + row.s);
       previous = at.main;
+    }
+  }
+});
+
+test('Pit gates do not capture the main road before the branch or after the merge', () => {
+  const model = createModel();
+  model.prefs.layout = 'mapped';
+  for (const id of Object.keys(mappedTracks)) {
+    model.loadLayout(id);
+    const { X, Y, NX, NY, WL, WR, pit } = model.track;
+    for (const k of [pit.start - 3, pit.end + 3]) {
+      const wall = pit.side === 1 ? WL[k] : WR[k];
+      for (const d of [4.15, 4.5, Math.min(7.5, wall - 1)]) {
+        const x = X[k] + pit.side * d * NX[k], y = Y[k] + pit.side * d * NY[k];
+        const at = model.project(x, y, k, 12);
+        assert.ok(!at.pit, id + ' at ' + k);
+        assert.ok(Math.abs(at.d - pit.side * d) < .001);
+      }
+    }
+    // A clearance query must still include objects just outside the gate.
+    for (const [row, offset] of [[pit.rows[0], -1], [pit.rows.at(-1), 1]]) {
+      const x = row.x + offset * row.ny, y = row.y - offset * row.nx;
+      assert.equal(pit.project(x, y), null);
+      assert.ok(pit.project(x, y, 2));
     }
   }
 });
