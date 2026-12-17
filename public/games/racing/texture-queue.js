@@ -1,3 +1,27 @@
+import * as THREE from '../vendor/three.module.min.js';
+
+function uploadBitmap(renderer, texture) {
+  if (THREE.REVISION !== '170' || texture.constructor !== THREE.Texture ||
+      texture.colorSpace !== THREE.SRGBColorSpace || texture.format !== THREE.RGBAFormat ||
+      texture.type !== THREE.UnsignedByteType || texture.internalFormat !== null) {
+    renderer.initTexture(texture);
+    return;
+  }
+
+  // In r170 the video path uses texImage2D. This avoids a slow sRGB subimage copy on Metal.
+  // Both textures share a source and a sampler. The static map keeps the same GPU allocation.
+  const stage = new THREE.VideoTexture(texture.image).copy(texture);
+  stage.internalFormat = texture.internalFormat = 'SRGB8_ALPHA8';
+  stage.onUpdate = () => texture.onUpdate?.(texture);
+  try {
+    renderer.initTexture(stage);
+    renderer.initTexture(texture);
+  } finally {
+    texture.internalFormat = null;
+    stage.dispose();
+  }
+}
+
 // A full set of decoded maps needs more than 300 MiB. Decode a few at a time.
 // Keep the source image for a WebGL reset. Release each bitmap immediately after upload.
 export function textureQueue(renderer) {
@@ -38,7 +62,7 @@ export function textureQueue(renderer) {
       const original = texture.image;
       try {
         texture.image = bitmap;
-        renderer.initTexture(texture);
+        uploadBitmap(renderer, texture);
       } finally {
         texture.image = original;
       }

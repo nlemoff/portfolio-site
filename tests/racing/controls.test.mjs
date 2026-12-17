@@ -291,6 +291,54 @@ test('The embedded arcade prepares the track only after the driver selects the g
   assert.ok(await frame.evaluate(() => window.__racing.G.cdT > 0));
 });
 
+test('A color bitmap needs one direct upload and retains its sRGB mip levels', async t => {
+  const page = await loadGame(t);
+  await page.evaluate(async () => {
+    const { Texture, SRGBColorSpace } = await import('three');
+    const { textureQueue } = await import('./texture-queue.js');
+    const { renderer } = window.__racing;
+    const gl = renderer.getContext();
+    const source = document.createElement('canvas');
+    source.width = source.height = 4;
+    const ctx = source.getContext('2d');
+    ctx.fillStyle = '#804020';
+    ctx.fillRect(0, 0, 4, 4);
+    const map = new Texture(source);
+    map.colorSpace = SRGBColorSpace;
+    map.needsUpdate = true;
+    const queue = textureQueue(renderer);
+    const check = window.uploadCheck = { map, queue, calls: [], before: renderer.info.memory.textures };
+    for (const method of ['texImage2D', 'texSubImage2D']) {
+      const upload = gl[method];
+      gl[method] = function (...args) {
+        if (args.at(-1) instanceof ImageBitmap) check.calls.push(method);
+        return upload.apply(this, args);
+      };
+    }
+    queue.queue(map, source);
+    queue.setVisible(true);
+  });
+  await page.waitForFunction(() => !window.uploadCheck.queue.decoding);
+  const result = await page.evaluate(() => {
+    const { renderer } = window.__racing;
+    const { map, calls, before } = window.uploadCheck;
+    const gl = renderer.getContext();
+    renderer.initTexture(map);
+    const handle = renderer.properties.get(map).__webglTexture;
+    const target = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, handle, 2);
+    const space = gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(target);
+    map.dispose();
+    return { calls, srgb: space === gl.SRGB, pixel: [...pixel], delta: renderer.info.memory.textures - before, error: gl.getError() };
+  });
+  assert.deepEqual(result, { calls: ['texImage2D'], srgb: true, pixel: [128, 64, 32, 255], delta: 0, error: 0 });
+});
+
 test('The full-screen menu prepares maps for each selected car before the first draw', async t => {
   const page = await loadGame(t);
   await page.evaluate(async () => {
