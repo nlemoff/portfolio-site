@@ -3416,8 +3416,7 @@ function keySteer(d, key, v, dt) {
 }
 function keyboardSteer(d, key, v, dt) {
   if (!d && !key) return 0;
-  // Double the initial rate. The reciprocal of this curve averages one over the first 35% of lock.
-  // A held key thus keeps its time to full lock.
+  // Start a tap immediately. The base curve preserves the time to 35% of lock.
   const fraction = Math.min(1, Math.abs(d) / (.35 * keyLock(v)));
   let rate = 1 / (1 - .5 * (1 - fraction) * (1 - 3 * fraction));
   // Keep short corrections precise. Reverse faster after a sustained turn at speed.
@@ -3429,6 +3428,12 @@ function keyboardSteer(d, key, v, dt) {
   } else {
     RAWK.holdSeconds = d && RAWK.returnTime === 0 ? RAWK.holdSeconds + dt : dt;
     RAWK.returnTime = 0;
+    if (isSimulation()) {
+      // At high speed a short correction can use up the grip available for braking.
+      // Keep the return rate and the full steering range for a sustained turn.
+      const correction = 1 - smooth(.15, .25, RAWK.holdSeconds);
+      rate *= 1 - .5 * smooth(20, 30, v) * correction;
+    }
   }
   return keySteer(d, key, v, dt * rate);
 }

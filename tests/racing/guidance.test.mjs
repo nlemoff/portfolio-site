@@ -101,6 +101,20 @@ test('The guide omits the next faster apex while the driver must still brake at 
   assert.equal(cue.target, 0);
 });
 
+test('The guide waits for lateral load to fall before it calls for power on exit', () => {
+  const run = setup('spa', 'mapped');
+  const { line, car } = run;
+  setPosition(run, 64, 32);
+  assert.equal(readGuidance(line, car, 0).action, 'power');
+  for (const direction of [-1, 1]) {
+    car.ay = 13 * direction;
+    const loaded = readGuidance(line, car, 0);
+    assert.equal(loaded.action, 'coast');
+    car.ay = 2 * direction;
+    assert.equal(readGuidance(line, car, .4, loaded).action, 'power');
+  }
+});
+
 test('A slow car with spinning rear wheels gets a coast cue without any change to its controls', () => {
   const run = spa();
   const { line, car } = run;

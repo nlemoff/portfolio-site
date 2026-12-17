@@ -1356,6 +1356,29 @@ test('At speed, a reversal crosses center faster when the brakes are off', async
   assert.ok(result.braking > 0);
 });
 
+test('At high speed the first key press gives a small correction and a held key gives full steering', async t => {
+  const page = await openSpaSN5(t);
+  const { correction, held, original } = await page.evaluate(() => {
+    const { G, prefs, car, applyCar, inputs } = window.__racing;
+    G.mode = 'racing';
+    function steer(handling) {
+      prefs.handling = handling;
+      applyCar('sn5');
+      car.vx = 32;
+      dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA' }));
+      const angles = Array.from({ length: 240 }, () => inputs(1 / 240).delta);
+      dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA' }));
+      inputs(1);
+      return angles;
+    }
+    const dry = steer('simulation');
+    return { correction: dry.slice(0, 24), held: dry.at(-1), original: steer('original') };
+  });
+  assert.ok(correction[0] > 0);
+  assert.ok(correction.at(-1) < original[23] * .7);
+  assert.equal(held, original.at(-1));
+});
+
 test('Raw keyboard input takes longer to reach full steering at speed on damp asphalt', async t => {
   const page = await openGame(t);
   const samples = await page.evaluate(() => {

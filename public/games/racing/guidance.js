@@ -1,6 +1,8 @@
 // All speeds are in m/s. The guide only reads the car state. It never sets a pedal or steering angle.
 const reactionTime = .42;
 const brakeMargin = .7;
+const turnShare = .80;
+const driveShare = .55;
 
 function curvature({ X, Y, N, len, kap }, i) {
   // The average over six segments can hide the tightest part of a hairpin.
@@ -54,8 +56,8 @@ export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, 
     arc[i + 1] = arc[i] + len[i];
     distance[i] = distanceAt(i);
     bend[i] = curvature(line, i);
-    turn[i] = cornerSpeed(i, .80);
-    drive[i] = cornerSpeed(i, .55);
+    turn[i] = cornerSpeed(i, turnShare);
+    drive[i] = cornerSpeed(i, driveShare);
     if (turn[i] < turn[slowest]) slowest = i;
   }
   // Work back from the tightest corner across the start line. Finish the
@@ -80,7 +82,7 @@ export function buildGuidance(line, { top, lateral, braking, coast, distanceAt, 
       ahead += distance[j];
     }
   }
-  return { brake, release, power, turn, approach: speed, arc, top, acceleration, rearOffset };
+  return { brake, release, power, turn, approach: speed, arc, top, lateral, acceleration, rearOffset };
 }
 
 function positionOnLine({ X, Y, N, len }, car) {
@@ -158,10 +160,16 @@ export function readGuidance(line, car, time, previous) {
   // thresholds for a new press and a held key to prevent rapid changes.
   const limit = at(guide.power);
   const margin = Math.min(.17 * limit, Math.max(.4, .24 * guide.acceleration(speed)));
-  const power = limit - margin - (previous?.action === 'power' ? 0 : Math.min(1.3, .08 * limit));
+  const driving = previous?.action === 'power';
+  const power = limit - margin - (driving ? 0 : Math.min(1.3, .08 * limit));
   let action = 'coast';
   if (braking ? speed > release : speed > brake) action = 'brake';
-  else if (speed < power) action = 'power';
+  else if (speed < power) {
+    // The driver can still turn hard after the line straightens. Use the same
+    // lateral limits as the speed profile. Ignore brief changes during a press.
+    const available = guide.lateral(speed, i) * (driving ? turnShare : driveShare);
+    if (Math.abs(car.ay) <= available || (driving && elapsed < .28)) action = 'power';
+  }
   if (elapsed < .28) {
     if (braking && speed > release - 1.4) action = 'brake';
     if (previous.action === 'coast' && speed < brake + 1.3) action = 'coast';
