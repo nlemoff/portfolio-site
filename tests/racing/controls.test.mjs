@@ -1808,6 +1808,9 @@ test('The stands and the Michigan paddock use full bodies with depth in every vi
       const seats = scene.children.filter(part => part.name === 'Grandstand seats');
       const fabric = scene.getObjectByName('Canopy fabric');
       const terrace = scene.getObjectByName('Parabolica terrace');
+      const crew = scene.getObjectByName('Crew contact shadows');
+      const validCrew = !crew || crew.children.every(({ geometry }) =>
+        geometry.attributes.uv.array.every(value => value >= 0 && value <= 1));
       const trees = scene.children.filter(part => ['Pine boughs', 'Outer branches'].includes(part.name));
       function hasDepth(mesh) {
         const { geometry } = mesh;
@@ -1820,14 +1823,14 @@ test('The stands and the Michigan paddock use full bodies with depth in every vi
         fullBodies: people.length > 0 && people.every(hasDepth),
         crowns: trees.length > 0 && trees.every(hasDepth),
         seats: seats.length > 0 && seats.every(mesh => mesh.isInstancedMesh),
-        terraceFlags: terrace?.children.filter(child => child.name === 'Team flag').length,
+        validCrew, terraceFlags: terrace?.children.filter(child => child.name === 'Team flag').length,
         gantry: !!scene.getObjectByName('Roggia fascia'),
         canopy: fabric && fabric.geometry.attributes.uv.count === fabric.geometry.attributes.position.count &&
           fabric.material.map.name,
       };
     });
     assert.deepEqual(details, { fullBodies: true, crowns: true, seats: true,
-      terraceFlags: track === 'monza' ? 3 : undefined, gantry: track === 'monza',
+      validCrew: true, terraceFlags: track === 'monza' ? 3 : undefined, gantry: track === 'monza',
       canopy: track === 'michigan' ? 'canopy' : undefined });
     await page.locator('#exitReplay').click();
   }
