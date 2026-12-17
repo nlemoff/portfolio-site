@@ -1,6 +1,17 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { textureQueue } from './texture-queue.js';
 
+// Generate only the levels that the shader can read. Use the renderer's texture cache in r170.
+export function limitMipLevels(renderer, target, lastLevel) {
+  if (THREE.REVISION !== '170' || Math.max(target.width, target.height) < 2 ** (lastLevel + 1)) return;
+  renderer.initRenderTarget(target);
+  const gl = renderer.getContext();
+  const texture = renderer.properties.get(target.texture).__webglTexture;
+  renderer.state.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, lastLevel);
+  renderer.state.unbindTexture();
+}
+
 export function canvasTex(width, height, draw, repeat = false) {
   const canvas = document.createElement('canvas');
   canvas.width = width;

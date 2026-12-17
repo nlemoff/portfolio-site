@@ -2028,6 +2028,51 @@ test('A lower graphics level reuses the scene shaders and preserves the output c
   }
 });
 
+test('The lens keeps its resolved image and only the mip levels that it samples', async t => {
+  const page = await loadGame(t);
+  const result = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { createCameraEffects } = await import('./motion.js');
+    const { renderer, camera } = window.__racing;
+    const gl = renderer.getContext();
+    const scene = new THREE.Scene();
+    const effects = createCameraEffects(renderer, camera, () => {});
+    effects.install(scene);
+    renderer.setDrawingBufferSize(97, 65, 1);
+    const discarded = [], invalidate = gl.invalidateFramebuffer;
+    gl.invalidateFramebuffer = function (target, attachments) {
+      if (target === gl.DRAW_FRAMEBUFFER && attachments.includes(gl.COLOR_ATTACHMENT0)) {
+        discarded.push(gl.getParameter(gl.SAMPLES));
+      }
+      return invalidate.call(this, target, attachments);
+    };
+    const set = renderer.setRenderTarget;
+    let light, samples;
+    renderer.setRenderTarget = function (target, ...args) {
+      if (target?.texture.generateMipmaps) light = target.texture;
+      if (target?.depthTexture) samples = target.samples;
+      return set.call(this, target, ...args);
+    };
+    effects.update(0, 0, new THREE.DirectionalLight(), 0);
+    try {
+      renderer.render(scene, camera);
+    } finally {
+      gl.invalidateFramebuffer = invalidate;
+      renderer.setRenderTarget = set;
+    }
+    renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(light).__webglTexture);
+    const last = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL);
+    renderer.state.unbindTexture();
+    effects.release();
+    effects.disposePasses();
+    return { last, discarded, samples, direct: renderer.extensions.has('WEBGL_multisampled_render_to_texture'),
+      error: gl.getError() };
+  });
+  assert.equal(result.error, 0);
+  assert.equal(result.last, 4);
+  assert.deepEqual(result.discarded, result.samples && !result.direct ? [result.samples] : []);
+});
+
 test('A photo waits for a new frame after a canvas resize', async t => {
   const page = await openGame(t);
   const ready = await page.evaluate(async () => {

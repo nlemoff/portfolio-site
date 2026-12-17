@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sceneSamples } from './display.js';
+import { limitMipLevels } from './graphics.js';
 
 // The car moves with the camera. Mark opaque body parts in the spare alpha channel.
 // The tires and spokes use their own angular velocity.
@@ -184,7 +185,7 @@ const expose = sampling + `
 
   void main() {
     vec2 p = (st * 2. - 1.) * extent;
-    vec4 center = texture2D(image, st);
+    vec4 center = texelFetch(image, ivec2(gl_FragCoord.xy), 0);
     vec3 color = shutter == 0. && focus == 0. ? detail(center.rgb) : capture(center, linearDepth(texture2D(depth, st).r));
     vec4 nearLight = textureLod(light, st, 0.);
     vec4 broadLight = textureLod(light, st, 2.);
@@ -217,6 +218,7 @@ export function createCameraEffects(renderer, camera, afterExposure) {
   const gl = renderer.getContext();
   const supported = renderer.extensions.has('EXT_color_buffer_float');
   const samples = supported && sceneSamples(gl);
+  const transient = [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT];
   const canvasAntialias = gl.getContextAttributes()?.antialias;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pixel = new THREE.Vector2(), clip = new THREE.Vector2(), extent = new THREE.Vector2();
@@ -292,13 +294,15 @@ export function createCameraEffects(renderer, camera, afterExposure) {
       // Keep linear color at every detail level. A change to sRGB here recompiles all scene shaders.
       hdr = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType, depthTexture: lensEnabled ? new THREE.DepthTexture(width, height) : null,
-        samples: sceneSampleCount(width, height),
+        samples: sceneSampleCount(width, height), resolveDepthBuffer: lensEnabled,
       });
       if (lensEnabled) {
         light = new THREE.WebGLRenderTarget(Math.ceil(width / 2), Math.ceil(height / 2), {
           type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true,
-          minFilter: THREE.LinearMipmapLinearFilter,
+          minFilter: THREE.LinearMipmapNearestFilter,
         });
+        // The exposure pass reads only levels 0, 2 and 4.
+        limitMipLevels(renderer, light, 4);
         pixel.set(1 / width, 1 / height);
         uniforms.image.value = hdr.texture;
         uniforms.depth.value = hdr.depthTexture;
@@ -309,6 +313,11 @@ export function createCameraEffects(renderer, camera, afterExposure) {
   }
   function finish() {
     if (!hdr || renderer.getRenderTarget() !== hdr) return;
+    // After the resolve, r170 leaves the separate multisample buffer bound for writes.
+    // Keep the resolved textures and any target that draws directly into a texture.
+    if (THREE.REVISION === '170' && hdr.samples && renderer.properties.get(hdr).__webglMultisampledFramebuffer) {
+      gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER, transient);
+    }
     // Preserve the frame statistics for the complete scene across both passes.
     const reset = renderer.info.autoReset;
     renderer.info.autoReset = false;

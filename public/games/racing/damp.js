@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { waterPaths } from './water-paths.js';
+import { limitMipLevels } from './graphics.js';
 
 const tirePaths = `
   uniform highp sampler2D paths;
@@ -237,13 +238,16 @@ export function dampRoad({ scene, track, surfaces }, effects) {
     const canvas = renderer.domElement;
     const scale = Math.min(.5, Math.sqrt(budget / (canvas.width * canvas.height)));
     const width = Math.max(1, Math.round(canvas.width * scale)), height = Math.max(1, Math.round(canvas.height * scale));
-    if (!target) {
+    if (!target || target.width !== width || target.height !== height) {
+      target?.dispose();
       target = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
       });
       target.texture.name = 'Road reflection';
+      // The largest reflection blur is 5.65. Trilinear interpolation also reads level 6.
+      limitMipLevels(renderer, target, 6);
       uniforms.wetMirror.value = target.texture;
-    } else target.setSize(width, height);
+    }
     const shadow = renderer.shadowMap, auto = shadow.autoUpdate, refresh = shadow.needsUpdate;
     try {
       for (let i = 0; i < hidden.length; i++) {
@@ -253,6 +257,8 @@ export function dampRoad({ scene, track, surfaces }, effects) {
       shadow.autoUpdate = shadow.needsUpdate = false;
       renderer.setRenderTarget(target);
       renderer.render(scene, mirror.camera);
+      const gl = renderer.getContext();
+      gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
       uniforms.hasMirror.value = 1;
     } finally {
       renderer.setRenderTarget(null);
