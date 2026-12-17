@@ -421,7 +421,7 @@
 import * as THREE from 'three';
 import { TRACKS as REAL_TRACKS } from './tracks.js';
 import { disposeGroup, lightCircuit, loadSurfaces } from './graphics.js';
-import { LOOKS, makeCar, disposeCar, poseVehicle, updateRide, trackVehicle } from './vehicle.js';
+import { LOOKS, assembleCar, makeCar, disposeCar, poseVehicle, updateRide, trackVehicle } from './vehicle.js';
 import { createTrackEdges } from './barriers.js';
 import { envelopes, lineOffsets } from './tables.js';
 import { createLivePose } from './ride.js';
@@ -830,7 +830,7 @@ function addOrbs({ height: groundH, nearest: nearTrack }) {
 /* ---------------------------------------------------------------- car model */
 let car3 = null, ghost3 = null;
 
-function rebuildCar() {
+function rebuildCar(model = makeCar(VP, false, LIVERY_STRIPES, surfaces)) {
   optics.resetPreparation();
   if (car3) {
     carShadow.release();
@@ -838,7 +838,7 @@ function rebuildCar() {
     disposeCar(car3, surfaces);
     disposeCar(ghost3);
   }
-  car3 = makeCar(VP, false, LIVERY_STRIPES, surfaces);
+  car3 = model;
   keepCarSharp(car3);
   reflections.prepare(car3);
   ghost3 = makeCar(VP, true);
@@ -847,18 +847,22 @@ function rebuildCar() {
   wake();
 }
 
-// The arcade uses static images until the driver selects the game.
-let modelChanged = true;
+// Only a complete car enters the scene. A new selection replaces the unfinished model before any GPU upload.
+let carParts;
+function queueCar() {
+  carParts = assembleCar(VP, false, LIVERY_STRIPES, surfaces);
+}
+queueCar();
 function selectCar(id) {
   if (!CARS[id] || VP.id === id) return;
   applyCar(id); prefs.car = id; savePrefs(); loadRecords();
-  modelChanged = true;
+  queueCar();
   lapSim(RL, envFor(VP.id)); paintLine();
   refreshTitle(); wake();
 }
 function stripeLivery(on) {
   LIVERY_STRIPES = on;
-  if (G.mode === 'title') modelChanged = true;
+  if (G.mode === 'title') queueCar();
   else rebuildCar();
 }
 
@@ -1350,7 +1354,7 @@ function* assembleCircuit() {
   if (circuit.track) {
     wetRoad?.release();
     // The car shaders refer to the lamp positions of one circuit.
-    if (floodlights || prefs.lighting === 'floodlights') modelChanged = true;
+    if (floodlights || prefs.lighting === 'floodlights') queueCar();
     floodlights?.dispose();
     scene.remove(effects);
     if (car3) scene.remove(car3.g, ghost3.g);
@@ -1369,7 +1373,7 @@ function* assembleCircuit() {
   circuit.water = surfaces.water;
   addOrbs(land);
   yield;
-  updateContact = buildCircuit(circuit);
+  updateContact = yield* buildCircuit(circuit);
   coneMotion = createConeMotion(circuit, VP);
   T.surfaceAt = (x, y) => tireSurface(scene, x, y);
   yield;
@@ -2653,20 +2657,23 @@ function selectWeather() {
   const raining = prefs.handling === 'damp' && prefs.rain;
   if (surfaces.rain !== raining) {
     surfaces.rain = raining;
-    modelChanged = true;
+    queueCar();
   }
 }
 function prepareScenePart() {
   if (!matchesSelection()) circuitParts = assembleCircuit();
   if (circuitParts) {
     if (circuitParts.next().done) circuitParts = null;
-  } else if (modelChanged) {
-    rebuildCar();
-    modelChanged = false;
+  } else if (carParts) {
+    const part = carParts.next();
+    if (part.done) {
+      carParts = null;
+      rebuildCar(part.value);
+    }
   }
 }
 function sceneReady() {
-  return !modelChanged && !circuitParts && matchesSelection();
+  return !carParts && !circuitParts && matchesSelection();
 }
 let prepareTimer, prepareFrame, pendingStart;
 // A scroll past the arcade must not allocate the full scene.

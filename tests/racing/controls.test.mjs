@@ -378,6 +378,13 @@ test('The full-screen menu prepares maps for each selected car before the first 
   });
   await page.waitForFunction(() => window.__racing.scene && window.__racing.G.inView);
   for (const id of ['sn3', 'sn5']) {
+    if (id === 'sn5') {
+      // Interrupt the next car after its first set of parts. Keep the previous model intact.
+      await page.evaluate(() => { window.lastCar = window.__racing.car3; });
+      await page.locator('[data-car="sn4"]').click();
+      await page.clock.runFor(372);
+      assert.ok(await page.evaluate(() => window.lastCar === window.__racing.car3));
+    }
     await page.locator('[data-car="' + id + '"]').click();
     await page.clock.runFor(1600);
     const state = await page.evaluate(() => {
@@ -392,12 +399,12 @@ test('The full-screen menu prepares maps for each selected car before the first 
         if (uniforms?.rubber) effects.add(uniforms.rubber.value);
         if (uniforms?.turbulence) effects.add(uniforms.turbulence.value);
       });
-      return { id: VP.id, menu: G.mode, width: renderer.domElement.width,
+      return { id: VP.id, menu: G.mode, width: renderer.domElement.width, axle: car3.wheels[0].steer.position.x === VP.a,
         ready: maps.length > 0 && maps.every(map => window.preparedMaps.has(map)),
         effects: [...effects].filter(map => window.preparedMaps.has(map)).length,
         error: renderer.getContext().getError() };
     });
-    assert.deepEqual(state, { id, menu: 'title', width: 1, ready: true, effects: 2, error: 0 });
+    assert.deepEqual(state, { id, menu: 'title', width: 1, axle: true, ready: true, effects: 2, error: 0 });
   }
 });
 

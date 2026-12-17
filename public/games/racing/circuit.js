@@ -924,8 +924,9 @@ function edges(circuit) {
   }
 }
 
-export function buildCircuit(options) {
+export function* buildCircuit(options) {
   ground(options);
+  yield;
   options.crossSlope = {};
   options.curb = curbProfile(options.kerbWidth);
   options.scales = { '-1': shoulderScale(options, -1), '1': shoulderScale(options, 1) };
@@ -933,6 +934,7 @@ export function buildCircuit(options) {
   const paved = { ...options, contact, arcs: pavementArcs(options.track), rubber: tireWear(options) };
   pavement(paved);
   edges(paved);
+  yield;
   barriers(options);
   return (root, car, wheel) => {
     contact.pose.set(root.position.x, root.position.z, Math.cos(root.rotation.y), -Math.sin(root.rotation.y));

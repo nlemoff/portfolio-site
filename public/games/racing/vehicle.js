@@ -1657,7 +1657,7 @@ function ghostDepth(group) {
   }
 }
 
-export function makeCar(VP, ghost = false, stripes = false, surfaces = {}) {
+export function* assembleCar(VP, ghost = false, stripes = false, surfaces = {}) {
   // Three.js applies the depth material only to a scene. Draw the car shadow without the circuit.
   const g = ghost ? new THREE.Group() : new THREE.Scene();
   const body = new THREE.Group();
@@ -1671,20 +1671,31 @@ export function makeCar(VP, ghost = false, stripes = false, surfaces = {}) {
   const tub = monocoque(body, VP, m, front-.177);
   undertray(body, VP, m);
   const wheelParts = wheelSet(g, VP, m);
+  yield;
   const updateSuspension = suspension(body, VP, m, wheelParts.wheels, tub);
   updateSuspension?.();
   const updateChain = drive(body, VP, m);
+  yield;
   frontWing(body, VP, m, front);
   rearWing(body, VP, m);
   const tsal = rollStructure(body, VP, m);
   batchParts(body);
   const details = [m.steel, m.fastener, m.cable, m.red, tsal.material];
   for (const part of body.children) if (details.includes(part.material)) part.castShadow = false;
+  yield;
   const cockpit = buildCockpit(body, VP, ghostMaterial, surfaces);
   if (ghost) ghostDepth(g);
   else applyCarOcclusion(body, cockpit.driver, VP.id);
   const ride = ghost ? null : createRide(VP);
   return { g, body, ...wheelParts, updateSuspension, updateChain, ride, tsal, ghost, ghostMaterial, ...cockpit };
+}
+
+// A ghost and an in-race paint change need a complete model in the current frame.
+export function makeCar(...args) {
+  const parts = assembleCar(...args);
+  let step;
+  do step = parts.next(); while (!step.done);
+  return step.value;
 }
 
 export function disposeCar(car, surfaces = {}) {
