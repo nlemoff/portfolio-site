@@ -38,9 +38,10 @@ export function createModel({ lineOffsets = {}, envelopes = {} } = {}) {
     const prefs = { car: 'sn3', handling: 'original', assist: true };
     ${source}
     ${section('function trackH(', 'const canvas =')}
+    ${section('const envAt =', 'function lapSim(')}
     return {
       TRACK_IDS, CAR_IDS, recordPrefix, prefs, ENV, loadLayout, buildRacingLine, applyCar, envFor,
-      get track() { return T; }, VP, car, physStep, placeCar, syncWheels,
+      get track() { return T; }, VP, car, physStep, placeCar, syncWheels, virtualDriver, vdReset, PEAK,
     };
   `, Object.keys(imports), { filename: 'racing/index.html' });
   return model(...Object.values(imports));

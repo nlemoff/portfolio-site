@@ -935,6 +935,21 @@ function tireGrip(i, includeApron) {
   const surface = surfaceGrip(car.off[i], car.kerb[i] || (includeApron && car.apron[i]));
   return tyreMu(load) * load * surface;
 }
+// Retain a small reserve for changes in load as the driver presses a pedal.
+function longitudinalReserve(i) {
+  const grip = tireGrip(i, true);
+  return .95 * Math.sqrt(Math.max(0, grip * grip - car.Ft[i] ** 2));
+}
+// One pedal sets the pressure at all four brakes. An airborne wheel can lock.
+function rollingBrakeLimit() {
+  let pedal = 1;
+  for (let i = 0; i < 4; i++) {
+    if (!car.Fz[i]) continue;
+    const share = (i < 2 ? VP.bias : 1 - VP.bias) / 2;
+    pedal = Math.min(pedal, longitudinalReserve(i) * VP.rw / (share * VP.Tbw));
+  }
+  return pedal;
+}
 function virtualDriver(dt, it, E) {
   const c = car, v = Math.max(0.5, Math.hypot(c.vx, c.vy)), vx = Math.max(0.5, Math.abs(c.vx));
   // keys ramp (below); a stick is followed with a short lag
@@ -977,6 +992,7 @@ function virtualDriver(dt, it, E) {
     const thresh = prefs.assist ? clamp((envAt(E.brk, v) * VP.m - AIR * VP.CdA * v * v) * VP.rw / Math.max(1, VP.Tbw) * 1.1, 0.05, 1) : envAt(E.brkL, v);
     // braking that would take the car past its combined limit is held back; a little always gets through
     brake = Math.min(brake * thresh, thresh * Math.max(0.12, left * 1.05));
+    if (isSimulation() && !prefs.assist) brake = Math.min(brake, rollingBrakeLimit());
     // rear starting to rotate under braking: ease off, as a driver does
     // (the more the rear is sliding past the front, the more the foot comes off; fully off once it's well past)
     const rearSlip = Math.max(Math.abs(c.alp[2]), Math.abs(c.alp[3])), frontSlip = Math.max(Math.abs(c.alp[0]), Math.abs(c.alp[1]));
@@ -989,10 +1005,15 @@ function virtualDriver(dt, it, E) {
   // throttle is far less force than the tyres can take)
   if (thr > 0) {
     const rearLoad = c.Fz[2] + c.Fz[3];
-    const rearGrip = isSimulation()
-      ? tireGrip(2, true) + tireGrip(3, true)
-      : tyreMu(rearLoad / 2) * rearLoad * surfaceGrip();
-    thr = Math.min(thr, Math.max(prefs.assist ? 0.35 : 0.25, left * 1.15 * rearGrip / Math.max(1, motorForce(c.vx))));
+    const drive = Math.max(1, motorForce(c.vx));
+    if (isSimulation() && !prefs.assist) {
+      thr = Math.min(thr, (longitudinalReserve(2) + longitudinalReserve(3)) / drive);
+    } else {
+      const rearGrip = isSimulation()
+        ? tireGrip(2, true) + tireGrip(3, true)
+        : tyreMu(rearLoad / 2) * rearLoad * surfaceGrip();
+      thr = Math.min(thr, Math.max(prefs.assist ? 0.35 : 0.25, left * 1.15 * rearGrip / drive));
+    }
   }
   // pushing wide on power: the fronts near their peak slip and the car turning clearly less than the hands ask.
   // (Some yaw lag is normal - the tyres build force over their relaxation length and the car understeers a
@@ -1420,18 +1441,39 @@ function* assembleCircuit() {
 /* Performance envelope (GGV) measured from the driving physics on a flat test pad, per car and assist setting:
    straight-line acceleration and braking against speed, and the highest steady lateral acceleration the car
    holds at each speed (speed held on throttle while steering lock is wound on slowly). The lap sim works from
-   these, so its corner speeds and braking points are exactly what the game car can do. */
+   these measurements to estimate a flying lap. */
 const ENV_DV = 1, ENV = new Map();
 function measureEnvelope() {
   const snap = structuredClone(car), dt = 1 / 240, nb = Math.ceil(VP.vmax / ENV_DV) + 3;
   const bin = v => Math.min(nb - 1, Math.max(0, Math.round(v / ENV_DV)));
-  const reset = vx => { Object.assign(car, { x: 0, y: 0, psi: 0, vx, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, rev: false, revT: 0 }); car.off.fill(0); car.kerb.fill(0); syncWheels(); };
+  const reset = vx => {
+    Object.assign(car, { x: 0, y: 0, psi: 0, vx, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, ax: 0, ay: 0, rev: false, revT: 0 });
+    car.off.fill(0); car.kerb.fill(0); car.apron.fill(0);
+    car.Fz.fill(0); car.Ft.fill(0);
+    syncWheels();
+  };
   const runs = (levels, v0, inpFor, stop, skip) => {           // best per-bin average over input levels
     const best = new Float64Array(nb), bestL = new Float64Array(nb).fill(1); runs.lvl = bestL;
     for (const L of levels) {
       const sum = new Float64Array(nb), n = new Float64Array(nb); reset(v0); let prev = car.vx, x = 0, t75 = 0;
-      for (let i = 0; i < 240 * 30 && !stop(); i++) { physStep(dt, inpFor(L), true); const a = (car.vx - prev) / dt; prev = car.vx; x += car.vx * dt; if (!t75 && x >= 75) t75 = (i + 1) * dt; if (i >= skip) { const b = bin(car.vx); sum[b] += a; n[b]++; } }
-      for (let b = 0; b < nb; b++) if (n[b] && Math.abs(sum[b] / n[b]) > best[b]) { best[b] = Math.abs(sum[b] / n[b]); bestL[b] = L; }
+      const pedal = new Float64Array(nb).fill(1);
+      for (let i = 0; i < 240 * 30 && !stop(); i++) {
+        const input = inpFor(L);
+        physStep(dt, input, true);
+        const a = (car.vx - prev) / dt;
+        prev = car.vx;
+        x += car.vx * dt;
+        if (!t75 && x >= 75) t75 = (i + 1) * dt;
+        if (i < skip) continue;
+        const b = bin(car.vx);
+        sum[b] += a;
+        n[b]++;
+        pedal[b] = Math.min(pedal[b], input.brake);
+      }
+      for (let b = 0; b < nb; b++) if (n[b] && Math.abs(sum[b] / n[b]) > best[b]) {
+        best[b] = Math.abs(sum[b] / n[b]);
+        bestL[b] = pedal[b];
+      }
       if (inpFor(L).thr && (!runs.t75 || (t75 && t75 < runs.t75))) runs.t75 = t75;
     }
     return best;
@@ -1452,8 +1494,13 @@ function measureEnvelope() {
     return Infinity;
   }
   const t75 = isSimulation() ? Math.min(...levels.map(sprintTime)) : runs.t75;
-  const brk = runs(raw ? [1, 0.85, 0.7, 0.55, 0.45, 0.35] : [1], VP.vmax, L => ({ thr: 0, brake: L, steer: 0 }), () => car.vx < 1, 48);
-  const brkL = runs.lvl;                                         // threshold pedal (just short of lock-up) per speed
+  // A straight skid can stop quickly but gives no steering control. Measure a
+  // rolling stop as the axle loads change. Retain the original calibration.
+  const pressures = raw && !isSimulation() ? [1, 0.85, 0.7, 0.55, 0.45, 0.35] : [1];
+  const brk = runs(pressures, VP.vmax, pressure => ({
+    thr: 0, brake: raw && isSimulation() ? rollingBrakeLimit() : pressure, delta: 0,
+  }), () => car.vx < 1, 48);
+  const brkL = runs.lvl;
   const lat = new Float64Array(nb), latV = [];
   // a sample only counts when the car is truly steady over a quarter second (body slip angle changing by < 0.7 deg,
   // speed held, slip under 10 deg): a car starting to spin briefly shows a high yaw rate while its slip angle is

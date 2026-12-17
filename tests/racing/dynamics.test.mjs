@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createModel } from '../../art/racing_tables.mjs';
+import { envelopes } from '../../public/games/racing/tables.js';
 
 const dt = 1 / 240;
 
@@ -45,5 +46,41 @@ test('The SN3 settles after a short turn with the pedals released', () => {
     assert.ok(peak < .15, 'Peak sideslip in radians was ' + peak);
     assert.ok(Math.abs(car.r) < .01);
     assert.ok(sign * car.psi > .15);
+  }
+});
+
+test('The driver aid can stop each car without brake lock on level pavement with ABS off', () => {
+  for (const handling of ['simulation', 'damp']) {
+    for (const id of ['sn3', 'sn4', 'sn5']) {
+      const { car, physStep, virtualDriver, PEAK } = rollingStart(id, 100 / 3.6, handling);
+      const envelope = envelopes[id + ':r:' + handling];
+      const pedal = { digital: true, thr: 0, brake: 1, steer: 0 };
+      for (let i = 0; i < 960 && car.vx > 1; i++) {
+        physStep(dt, virtualDriver(dt, pedal, envelope), true);
+        assert.ok(Math.min(...car.kap) > -PEAK.k, handling + ' ' + id + ' step ' + i);
+      }
+      assert.ok(car.vx <= 1);
+      assert.ok(car.x < (handling === 'damp' ? 36 : 30));
+    }
+  }
+});
+
+test('The driver aid leaves traction for a damp start and raw throttle can still spin the tires', () => {
+  for (const id of ['sn3', 'sn4', 'sn5']) {
+    function launch(aided) {
+      const { car, physStep, virtualDriver, PEAK } = rollingStart(id, 0, 'damp');
+      const envelope = envelopes[id + ':r:damp'];
+      const pedal = { digital: true, thr: 1, brake: 0, steer: 0 };
+      let peak = 0;
+      for (let i = 0; i < 480; i++) {
+        const input = aided ? virtualDriver(dt, pedal, envelope) : { delta: 0, thr: 1, brake: 0 };
+        physStep(dt, input, true);
+        peak = Math.max(peak, car.kap[2], car.kap[3]);
+      }
+      return { slip: peak / PEAK.k, speed: car.vx };
+    }
+    const raw = launch(false), aided = launch(true);
+    assert.ok(raw.slip > 1 && aided.slip < 1, id + ' rear slip ' + aided.slip);
+    assert.ok(aided.speed > raw.speed, id);
   }
 });
