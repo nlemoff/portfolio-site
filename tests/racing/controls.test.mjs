@@ -2520,6 +2520,38 @@ test('A busy GPU does not stop the pedals, simulation, or speed display', async 
   assert.ok(resumed.dash > busy.dash);
 });
 
+test('An uncapped display does not poll a full GPU queue several times per millisecond', async t => {
+  const page = await openGame(t);
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(6200);
+  await page.evaluate(() => {
+    const { renderer, camera } = window.__racing;
+    renderer.render = (scene, view) => {
+      if (view === camera) renderer.info.render.frame++;
+    };
+    window.requestAnimationFrame = callback => {
+      window.nextFrame = callback;
+      return 1;
+    };
+  });
+  await page.clock.runFor(16);
+  const result = await page.evaluate(() => {
+    const { renderer, G } = window.__racing;
+    const gl = renderer.getContext();
+    let polls = 0;
+    gl.clientWaitSync = () => { polls++; return gl.TIMEOUT_EXPIRED; };
+    const now = performance.now();
+    for (const ms of [16, 32, 48]) window.nextFrame(now + ms);
+    const time = G.t;
+    polls = 0;
+    for (const ms of [.25, .5, .75, 1, 16]) window.nextFrame(now + 48 + ms);
+    return { polls, elapsed: G.t - time, submitted: renderer.info.render.frame };
+  });
+  assert.equal(result.submitted, 3);
+  assert.equal(result.polls, 2);
+  assert.ok(Math.abs(result.elapsed - .016) <= 1 / 240);
+});
+
 test('Ultra uses the native 4K buffer and the pause menu restores Auto', async t => {
   const page = await openGame(t, { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2 });
   const size = () => page.locator('#gl').evaluate(canvas => [canvas.width, canvas.height]);

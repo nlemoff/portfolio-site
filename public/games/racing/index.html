@@ -3283,6 +3283,9 @@ function tick(now) {
   if (moving) rafId = requestAnimationFrame(tick);
   else if (!G.dirty) return;
   const ms = Math.max(0, now - lastT);
+  // An uncapped browser can call us thousands of times per second while the GPU is busy.
+  // Keep lastT so the next update includes the full interval.
+  if (moving && skippedTime > 0 && ms < 1 && !G.dirty) return;
   const frameStart = performance.now();
   if (moving && G.mode !== 'countdown' && !G.dirty && !prefs.ultra) {
     if (resolution.sample(ms, frameWorkMs, skippedTime > 0)) resize();
