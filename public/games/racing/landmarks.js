@@ -4,6 +4,8 @@ import { marshalClearings } from './marshal.js';
 import { prepareMichiganEvent } from './michigan-event.js';
 import { buildSpeedway } from './speedway.js';
 import { banking } from './banking.js';
+import { roggia } from './roggia.js';
+import { parabolica } from './parabolica.js';
 import { parkBridge } from './park.js';
 
 const steel = 0x474f54, silver = 0xb7bec0, ivory = 0xefece0, iron = 0x212930;
@@ -926,7 +928,9 @@ export function buildLandmarks({ scene, trackId, land, surfaces }) {
     site(359, 32, [11, 8], house('villa', 12), .56);
     site(845, 26, [11, 8], house('cottage', 15), -.35);
   } else if (trackId === 'monza') {
+    site(241, 0, [5, 21], roggia);
     site(510, 0, [9, 57], parts => banking(parts, surfaces.venue), -.13);
+    site(720, 21, [19, 10], parabolica, -.19);
   } else if (trackId === 'donington') {
     site(426, 35, [8, 9], radar);
     site(634, 29, [23, 23], parts => parkBridge(parts, surfaces.venue), 1.87);

@@ -301,15 +301,15 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
     const bounds = new THREE.Sphere(center, .49);
     seats.push({ matrix, color: paint.multiplyScalar(occupied ? .46 : .89), height: .85, bounds });
   }
-  function stand(group, sections) {
+  function stand(group, sections, { rows = 12, shirts: team } = {}) {
     group.updateMatrixWorld();
     const count = 16, spacing = 10.34 / count;
     for (let section = 0; section < sections; section++) {
       const middle = (section - (sections - 1) / 2) * 12;
       const attendance = .67 + .26 * random();
-      for (let row = 0; row < 12; row++) {
+      for (let row = 0; row < rows; row++) {
         const floor = 1.285 + row * .46, back = -.785 - row * 1.01;
-        let up = random() < (row === 11 ? .87 : .24);
+        let up = random() < (row === rows - 1 ? .87 : .24);
         const block = .91 + .18 * random();
         for (let i = 0; i < count; i++) {
           if (i % 4 === 0 && random() < .47) up = random() < .37;
@@ -320,7 +320,8 @@ export function createSpectators({ scene, scenery, track, surfaces, windTime }) 
           const pose = choose(up ? standing : seated, .673, x, back);
           const turn = (random() - .5) * (up ? .7 : .26) - middle * .003;
           const depth = back + (up ? .393 + random() * .067 : 0);
-          person(group.matrixWorld, x + .035 * (random() - .5), floor, depth, turn, pose);
+          const shirt = team?.[Math.floor(random() * team.length)];
+          person(group.matrixWorld, x + .035 * (random() - .5), floor, depth, turn, pose, shirt);
         }
       }
     }

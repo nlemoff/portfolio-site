@@ -75,6 +75,9 @@ The SN5 steering model uses [Berkeley's front suspension coordinates](https://gi
 Simulation and Damp track use estimated wheel angles and a progressive steering stop.
 The original steering settings remain available in Original mode.
 
+The Roggia gantry and the Parabolica stand are original models for [Monza](https://www.monzanet.it/en/circuit/).
+They use the corner names from the circuit guide. Their dimensions and details are estimates.
+
 GPT Image made the vehicle previews from the supplied Berkeley car photos.
 It made the weathered concrete in `banking.webp` for the old Monza circuit.
 It made the woven fabric in `canopy.webp` for the Michigan paddock.

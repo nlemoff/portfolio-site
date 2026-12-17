@@ -1769,9 +1769,9 @@ test('The sign posts and the fence brackets stay behind the collision rails', as
   }
 });
 
-test('The stand and the Michigan paddock use full bodies with depth in every view', async t => {
+test('The stands and the Michigan paddock use full bodies with depth in every view', async t => {
   const page = await openGame(t);
-  for (const track of ['ridge', 'michigan']) {
+  for (const track of ['ridge', 'michigan', 'monza']) {
     await page.locator(`[data-track="${track}"]`).click();
     await page.locator('#watchSim').click();
     await page.clock.runFor(80);
@@ -1780,6 +1780,7 @@ test('The stand and the Michigan paddock use full bodies with depth in every vie
       const people = scene.children.filter(part => part.name === 'Spectators');
       const seats = scene.children.filter(part => part.name === 'Grandstand seats');
       const fabric = scene.getObjectByName('Canopy fabric');
+      const terrace = scene.getObjectByName('Parabolica terrace');
       const trees = scene.children.filter(part => ['Pine boughs', 'Outer branches'].includes(part.name));
       function hasDepth(mesh) {
         const { geometry } = mesh;
@@ -1792,11 +1793,14 @@ test('The stand and the Michigan paddock use full bodies with depth in every vie
         fullBodies: people.length > 0 && people.every(hasDepth),
         crowns: trees.length > 0 && trees.every(hasDepth),
         seats: seats.length > 0 && seats.every(mesh => mesh.isInstancedMesh),
+        terraceFlags: terrace?.children.filter(child => child.name === 'Team flag').length,
+        gantry: !!scene.getObjectByName('Roggia fascia'),
         canopy: fabric && fabric.geometry.attributes.uv.count === fabric.geometry.attributes.position.count &&
           fabric.material.map.name,
       };
     });
     assert.deepEqual(details, { fullBodies: true, crowns: true, seats: true,
+      terraceFlags: track === 'monza' ? 3 : undefined, gantry: track === 'monza',
       canopy: track === 'michigan' ? 'canopy' : undefined });
     await page.locator('#exitReplay').click();
   }

@@ -5,6 +5,7 @@ import { batchParts, canvasTex, randomSequence } from './graphics.js';
 import { addGarageEquipment, addPaddockEquipment } from './garage.js';
 import { buildMarshalPosts } from './marshal.js';
 import { buildMichiganEvent } from './michigan-event.js';
+import { seatParabolica } from './parabolica.js';
 import { createSpectators } from './spectators.js';
 
 const navy = '#101c32', amber = '#ffc436', white = '#f8f7ef';
@@ -956,6 +957,7 @@ export function* buildVenue(circuit) {
     pitLane(circuit, materials);
     yield;
     buildMarshalPosts(circuit, spectators, style);
+    if (circuit.trackId === 'monza') seatParabolica(circuit.scene, state.flags, spectators);
   }
   spectators.finish();
   return state;
