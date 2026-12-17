@@ -1026,8 +1026,10 @@ function followArms(body, wheel, [lower, upper], toe, radius, joint) {
         lift = offset.subVectors(contact, tip).dot(normal) / normal.y;
       }
       if (Math.abs(lift) < .000001 && Math.abs(next - half) < .0000001) break;
-      y += lift;
-      half = next;
+      // Near full extension, a small change in height can reverse the camber correction. Limit both steps.
+      const weight = i >= 3 && y < radius * .5 ? .35 : 1;
+      y += weight * lift;
+      half += weight * (next - half);
     }
   };
 }

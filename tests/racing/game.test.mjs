@@ -529,6 +529,28 @@ test('Ridge time trial', async t => {
     assert.ok(result.gap < 1e-5, 'A tire lost contact with the flat surface.');
   });
 
+  await t.test('The tires stay on a bank when the front wing lifts the body', async () => {
+    const gap = await page.evaluate(async () => {
+      const { poseVehicle } = await import('./vehicle.js');
+      const { car3, car, VP } = window.__racing;
+      const bank = {
+        halfWidth: 4, project: (x, y) => ({ s: x - y, d: 0 }),
+        trackH: s => .14 * s + Math.min(.29, Math.max(0, .5 * (s - 1.5))),
+      };
+      const probe = { ...car, x: 0, y: 0, psi: 0, d: 4, vx: 0, vy: 0, r: 0, ay: 0, delta: 0 };
+      car3.ride.reset();
+      poseVehicle(car3, probe, VP, bank, 0);
+      car3.ride.reset();
+      const tip = car3.g.position.clone();
+      return Math.max(...car3.wheels.map(wheel => {
+        tip.set(0, wheel.deflection - VP.rw, wheel.spin.position.z);
+        wheel.steer.localToWorld(tip);
+        return Math.abs(tip.y - bank.trackH(tip.x + tip.z) - .02);
+      }));
+    });
+    assert.ok(gap < .001, 'The tire missed the bank by ' + gap + ' m.');
+  });
+
   await t.test('Restart from the grid and save a ghost after three laps', async () => {
     await key('c');
     await key('r');
