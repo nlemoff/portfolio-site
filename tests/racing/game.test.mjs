@@ -610,7 +610,7 @@ test('Ridge time trial', async t => {
     const pending = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download lap telemetry as CSV' }).click();
     const download = await pending;
-    assert.match(download.suggestedFilename(), /-ridge-original-lap-1-.*\.csv$/);
+    assert.match(download.suggestedFilename(), /-ridge-simulation-lap-1-.*\.csv$/);
     const lines = (await readFile(await download.path(), 'utf8')).trim().split('\r\n');
     await download.delete();
     const expected = await page.evaluate(() => {
@@ -761,7 +761,7 @@ test('Ridge time trial', async t => {
   });
 
   await t.test('An incomplete record retains the best lap without replay', async () => {
-    await page.evaluate(() => localStorage.setItem('nl-racing-feb-v1:sn3', JSON.stringify({
+    await page.evaluate(() => localStorage.setItem('nl-racing-feb-v2:sn3', JSON.stringify({
       bestLap: 61.123, bestSec: null, tel: {}, ghost: { dt: .05, d: [0, 1, 2, 3, 4, 5, 6] },
     })));
     await key('Escape');
@@ -773,7 +773,7 @@ test('Ridge time trial', async t => {
   });
 
   await t.test('The simulated lap runs without a ghost and leaves the record intact', async () => {
-    const record = () => page.evaluate(() => localStorage.getItem('nl-racing-feb-v1:sn3'));
+    const record = () => page.evaluate(() => localStorage.getItem('nl-racing-feb-v2:sn3'));
     const before = await record();
     const duration = await page.evaluate(() => window.__racing.RL.lap * 1000);
     await page.locator('#watchSim').click();

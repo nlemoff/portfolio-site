@@ -194,7 +194,17 @@ function barrierContacts(track, nearbyRails) {
     const distance = nx * ax + ny * ay;
     const high = Math.max(nx * front + side * width, -nx * axle + side * width, -nx * back + side * rearWidth);
     const low = Math.max(-nx * front + side * width, nx * axle + side * width, nx * back + side * rearWidth);
-    return plane(nx, ny, high - distance) && plane(-nx, -ny, low + distance) && leave >= 0 && depth > 1e-8;
+    if (!plane(nx, ny, high - distance) || !plane(-nx, -ny, low + distance) || leave < 0 || depth <= 1e-8) return false;
+    // The rail continues past the end of a segment. A shallow scrape at a joint must push along the rail,
+    // not against the nose of the car.
+    const overlap = Math.min(high - distance, low + distance);
+    if (Math.abs(hitX * nx + hitY * ny) < .999 && overlap > 0 && overlap < .03) {
+      const direction = high - distance < low + distance ? 1 : -1;
+      depth = overlap;
+      hitX = direction * nx;
+      hitY = direction * ny;
+    }
+    return true;
   }
 
   function dimensions(car, vehicle, cos, sin) {

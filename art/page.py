@@ -727,7 +727,11 @@ function readScores(){
   var prefs = ls('nl-racing-ampere-v1-prefs') || {};
   var mapped = prefs.layout !== 'legacy' && ['spa', 'monza', 'donington'].includes(prefs.track);
   var track = prefs.track && prefs.track !== 'ridge' ? prefs.track + (mapped ? '-mapped:' : ':') : '';
-  var prefix = prefs.handling === 'simulation' ? 'nl-racing-feb-v2:' : 'nl-racing-feb-v1:';
+  // The game starts in Simulation. A visitor with older laps stays in the mode of those records.
+  var saved = ls('nl-racing-ampere-v1-prefs');
+  var original = !!saved && saved.handling !== 'simulation';
+  if (!saved) try { original = Object.keys(localStorage).some(function(key){ return key.startsWith('nl-racing-feb-v1:'); }); } catch(e){}
+  var prefix = original ? 'nl-racing-feb-v1:' : 'nl-racing-feb-v2:';
   if (prefs.handling === 'damp') prefix = 'nl-racing-feb-v2:damp:';
   var raceKey = prefix + track + (prefs.car || 'sn3');
   var r = ls(raceKey), a = ls('range06.best'), s = ls('ringfall.best');

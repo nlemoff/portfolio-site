@@ -82,14 +82,15 @@ export function createInstruments(track, vehicle) {
   const pedal = document.getElementById('pedalCue');
   const key = document.getElementById('cueKey');
   const apex = document.getElementById('apexSpeed');
-  let lastSpeed, lastPercent, reverse, action, target, reason, device;
+  let lastSpeed, lastPercent, reverse, action, ease, target, reason, device;
   // `controller` is 'wheel', the names of a controller's pedal buttons, or empty for a keyboard.
   return (car, ghost, speedKmh, advice, controller) => {
     // Show the apex speed for a brake zone. Keep it through the turn.
-    const inZone = advice && (advice.bar >= 0 || advice.action === 'brake' || advice.target === target);
+    const inZone = advice && (advice.brakeIn >= 0 || advice.action === 'brake' || advice.target === target);
     const apexSpeed = inZone ? advice.target : 0;
-    if (action !== advice?.action || reason !== advice?.reason || target !== apexSpeed || device !== controller) {
+    if (action !== advice?.action || ease !== advice?.ease || reason !== advice?.reason || target !== apexSpeed || device !== controller) {
       action = advice?.action;
+      ease = advice?.ease;
       target = apexSpeed;
       reason = advice?.reason;
       device = controller;
@@ -100,7 +101,7 @@ export function createInstruments(track, vehicle) {
         const keys = device?.power ? device : pedalKeys;
         key.textContent = device === 'wheel' ? '' : keys[action] || '';
         const backUp = reason === 'Wall ahead' && action === 'brake';
-        pedal.textContent = backUp ? 'Reverse' : recovery ? 'Ease on' : pedalLabels[action];
+        pedal.textContent = backUp ? 'Reverse' : recovery ? 'Ease on' : ease ? 'Ease brake' : pedalLabels[action];
         apex.textContent = recovery || reason || (target ? 'Apex ≈ ' + target + ' km/h' : '');
       }
     }

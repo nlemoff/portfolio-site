@@ -170,8 +170,8 @@ test('A mapped circuit keeps its record separate from the previous route and gho
   const page = await openGame(t);
   const old = { bestLap: 97.120, ghost: { dt: .05, d: [0, 0, 0, 1, 0, 0] } };
   await page.evaluate(record => {
-    localStorage.setItem('nl-racing-feb-v1:spa:sn3', JSON.stringify(record));
-    localStorage.setItem('nl-racing-feb-v1:spa-mapped:sn3', JSON.stringify({ bestLap: 99.372 }));
+    localStorage.setItem('nl-racing-feb-v2:spa:sn3', JSON.stringify(record));
+    localStorage.setItem('nl-racing-feb-v2:spa-mapped:sn3', JSON.stringify({ bestLap: 99.372 }));
   }, old);
   await page.locator('[data-track="spa"]').click();
   const best = page.locator('#tBest'), watch = page.locator('#watchBest');
@@ -188,7 +188,7 @@ test('A mapped circuit keeps its record separate from the previous route and gho
   await page.locator('#setupDone').click();
   assert.equal(await best.textContent(), '1:39.372');
   assert.ok(await watch.isDisabled());
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v1:spa:sn3'))), old);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v2:spa:sn3'))), old);
 });
 
 test('A lighting change replaces the sky and shadow settings on the same circuit', async t => {
@@ -1050,6 +1050,12 @@ test('Damp asphalt changes grip, lap estimates, and spray without replacing the 
     localStorage.setItem('nl-racing-feb-v2:sn3', JSON.stringify({ bestLap: 55.3 }));
     localStorage.setItem('nl-racing-feb-v2:damp:sn3', JSON.stringify({ bestLap: 60.9 }));
   });
+  await page.reload();
+  await page.evaluate(() => {
+    const { renderer } = window.__racing;
+    renderer.render = () => {};
+    renderer.compile = () => new Set();
+  });
   async function inspect(mode) {
     await page.locator('#raceSetupBtn').click();
     await page.locator(`[data-handling="${mode}"]`).click();
@@ -1170,7 +1176,7 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   const page = await openSpaSN5(t);
   await page.evaluate(() => {
     const { G, car, RL, placeCar, syncWheels } = window.__racing;
-    const k = RL.guide.brake.findIndex(v => v < 110 / 3.6);
+    const k = RL.guide.targets.keys.findIndex((v, i) => i > 20 && v < 100 / 3.6);
     Object.assign(G, { mode: 'racing', camMode: 3, t: 1 });
     placeCar(k, 0);
     Object.assign(car, { x: RL.X[k], y: RL.Y[k], d: RL.n[k], vx: 115 / 3.6,
@@ -1183,26 +1189,16 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   assert.equal(await page.locator('#cueKey').textContent(), 'S');
   assert.equal(await page.locator('#pedalCue').textContent(), 'Brake');
   assert.match(await page.locator('#apexSpeed').textContent(), /^Apex ≈ \d+ km\/h$/);
+  // Read the planned pedal under the car. A negative value draws red arrows.
   const arrows = () => page.evaluate(() => {
-    const line = window.__racing.scene.getObjectByName('Racing line');
-    return line.visible && line.material.uniforms.action.value.getHexString();
+    const { visible, material: { uniforms: u } } = window.__racing.scene.getObjectByName('Racing line');
+    const { data } = u.plan.value.image;
+    const pedal = data[Math.floor(u.origin.value / u.lengthM.value * data.length)] / 127.5 - 1;
+    return visible && { pedal, strength: u.strength.value, brakeOnly: u.brakeOnly.value };
   });
-  assert.equal(await arrows(), 'ff352d');
-  // At the inside of La Source, the driver can see only the distant arrows.
-  await page.evaluate(() => {
-    const { G, car, T, placeCar, syncWheels } = window.__racing;
-    const k = 61;
-    G.camInit = false;
-    placeCar(k);
-    car.x -= 2.9 * T.NX[k];
-    car.y -= 2.9 * T.NY[k];
-    car.vx = 55 / 3.6;
-    car.psi -= Math.PI / 12;
-    syncWheels();
-  });
-  await page.clock.runFor(16);
-  assert.equal(await arrows(), 'ff352d');
-  assert.equal(await page.locator('#pedalCue').textContent(), 'Brake');
+  let line = await arrows();
+  assert.ok(line.pedal < -.5, String(line.pedal));
+  assert.equal(line.strength, 1);
   await page.evaluate(() => {
     const { car, placeCar, syncWheels } = window.__racing;
     placeCar(3);
@@ -1214,20 +1210,27 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   assert.equal(await page.locator('#pedalCue').textContent(), 'Pedals off');
   assert.ok(await page.locator('#cueKey').isHidden());
   assert.equal(await page.locator('#apexSpeed').textContent(), 'Wrong way');
-  assert.equal(await arrows(), 'ffe572');
-  const bar = await page.evaluate(() =>
-    window.__racing.scene.getObjectByName('Racing line').material.uniforms.barAt.value);
-  assert.equal(bar, -1);
+  assert.equal((await arrows()).strength, .35);
   await page.evaluate(() => {
     const { car, placeCar } = window.__racing;
     placeCar(3);
     car.psi += Math.PI;
   });
   await page.clock.runFor(32);
-  assert.equal(await arrows(), '42ed9b');
   assert.equal(await page.locator('#cueKey').textContent(), 'W');
   assert.equal(await page.locator('#pedalCue').textContent(), 'Ease on');
   assert.equal(await page.locator('#apexSpeed').textContent(), 'Turn around');
+  // The first press keeps only the brake zones. The second press removes the line.
+  await page.evaluate(() => {
+    const { car, placeCar } = window.__racing;
+    placeCar(3);
+    car.vx = 20;
+  });
+  await page.clock.runFor(400);
+  await page.keyboard.press('l');
+  await page.clock.runFor(32);
+  assert.equal((await arrows()).brakeOnly, 1);
+  assert.ok(await cue.isHidden());
   await page.keyboard.press('l');
   await page.clock.runFor(32);
   assert.equal(await arrows(), false);
@@ -1237,8 +1240,7 @@ test('The SN5 driver sees the same brake cue on the road and the instruments at 
   assert.ok(await legend.isHidden());
   await page.locator('#oLine').click();
   assert.ok(await legend.isVisible());
-  assert.deepEqual(await legend.locator('span').allTextContents(), ['Accelerate', 'Pedals off', 'Brake']);
-  assert.match(await legend.textContent(), /white bar/);
+  assert.deepEqual(await legend.locator('span').allTextContents(), ['Accelerate', 'Ease off', 'Brake']);
 });
 
 test('The SN5 can brake on dry pavement without ABS and lock its wheels with Shift', async t => {
@@ -1323,6 +1325,7 @@ test('The wet Michigan guide shows the apex estimate when the brake marker appea
     await page.evaluate(k => {
       const { G, car, RL, placeCar, syncWheels } = window.__racing;
       G.mode = 'racing';
+      G.t += 1; // A new cue can follow the previous one at once.
       placeCar(k);
       Object.assign(car, {
         x: RL.X[k], y: RL.Y[k], d: RL.n[k], vx: 92 / 3.6,
@@ -1331,15 +1334,12 @@ test('The wet Michigan guide shows the apex estimate when the brake marker appea
       syncWheels();
     }, index);
     await page.clock.runFor(16);
-    return page.evaluate(() => window.__racing.scene.getObjectByName('Racing line').material.uniforms.barAt.value);
   }
-  // The fast bend on the straight has a higher speed estimate than the car.
-  assert.equal(await approach(18), -1);
-  assert.equal(await page.locator('#pedalCue').textContent(), 'Pedals off');
-  assert.ok(await page.locator('#apexSpeed').isHidden());
-  const distance = await approach(25);
-  assert.ok(distance > 20 && distance < 30);
-  assert.match(await page.locator('#apexSpeed').textContent(), /^Apex ≈ 1\d km\/h$/);
+  await approach(18);
+  assert.equal(await page.locator('#pedalCue').textContent(), 'Accelerate');
+  await approach(38);
+  assert.equal(await page.locator('#pedalCue').textContent(), 'Brake');
+  assert.match(await page.locator('#apexSpeed').textContent(), /^Apex ≈ [23]\d km\/h$/);
 });
 
 test('A manual restart at the edge of the wet Michigan straight does not cause another spin', async t => {
@@ -1483,6 +1483,59 @@ test('A steering tap between frames moves the wheel for one image', async t => {
   assert.equal(Math.abs(await angle()), 0);
 });
 
+test('A new visitor starts in Simulation and a visitor with older laps keeps their mode', async t => {
+  const page = await openGame(t);
+  const mode = () => page.evaluate(() => window.__racing.prefs.handling);
+  assert.equal(await mode(), 'simulation');
+  for (const [saved, records, expected] of [
+    [null, true, 'original'],
+    [{ car: 'sn4' }, false, 'original'],
+    [{ handling: 'damp' }, true, 'damp'],
+    [{ handling: 'simulation' }, true, 'simulation'],
+  ]) {
+    await page.evaluate(([prefs, laps]) => {
+      localStorage.clear();
+      if (prefs) localStorage.setItem('nl-racing-ampere-v1-prefs', JSON.stringify(prefs));
+      if (laps) localStorage.setItem('nl-racing-feb-v1:sn3', JSON.stringify({ bestLap: 52.175 }));
+    }, [saved, records]);
+    await page.reload();
+    assert.equal(await mode(), expected, JSON.stringify([saved, records]));
+  }
+});
+
+test('A pedal key does not center the stick and an idle controller leaves the steering to the keys', async t => {
+  const page = await openGame(t);
+  const pad = await connect(page, 'standard');
+  await page.locator('#goBtn').click();
+  await page.clock.runFor(6100);
+  const steer = steps => page.evaluate(count => {
+    const { car, inputs } = window.__racing;
+    let angle;
+    car.vx = 15;
+    for (let i = 0; i < count; i++) angle = inputs(1 / 240).delta;
+    return angle;
+  }, steps);
+  const key = (type, code) => page.evaluate(([name, id]) => dispatchEvent(new KeyboardEvent(name, { code: id })), [type, code]);
+  await pad.evaluate(p => { p.axes[0] = 1; });
+  await page.clock.runFor(32);
+  const stick = await steer(240);
+  assert.ok(Math.abs(stick) > .05);
+  await key('keydown', 'KeyW');
+  assert.ok(Math.abs(await steer(60) - stick) < .01);
+  await key('keyup', 'KeyW');
+  await pad.evaluate(p => { p.axes[0] = 0; });
+  await page.clock.runFor(32);
+  await steer(240);
+  // The controller stays connected but the player steers with the keys.
+  await key('keydown', 'ArrowRight');
+  const held = await steer(120);
+  assert.ok(held * stick > 0 && Math.abs(held) > .05);
+  await key('keyup', 'ArrowRight');
+  const first = await steer(4);
+  assert.ok(Math.abs(first) > 0 && Math.abs(first) < Math.abs(held));
+  assert.equal(await steer(120), 0);
+});
+
 test('The newest steering key takes priority until release and ignores key repeat', async t => {
   const page = await openGame(t);
   const state = await page.evaluate(() => {
@@ -1503,7 +1556,7 @@ test('The newest steering key takes priority until release and ignores key repea
     dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight' }));
     const left = steer(120);
     dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA' }));
-    return { firstFrame, limit, right, left, center: steer(32) };
+    return { firstFrame, limit, right, left, center: steer(84) };
   });
   assert.ok(state.firstFrame > .05 * state.limit);
   assert.ok(state.right < 0);
@@ -1726,9 +1779,9 @@ test('A stale tab keeps a faster lap and its ghost when it saves a new sector', 
     ghost: { dt: .05, d: [0, 0, 0, 1, 0, 0] },
   };
   // Change the stored result after the game has read the previous record.
-  await page.evaluate(data => localStorage.setItem('nl-racing-feb-v1:sn3', JSON.stringify(data)), record);
+  await page.evaluate(data => localStorage.setItem('nl-racing-feb-v2:sn3', JSON.stringify(data)), record);
   await finishShortRace(page);
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v1:sn3')));
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v2:sn3')));
   assert.equal(saved.bestLap, record.bestLap);
   assert.deepEqual(saved.ghost, record.ghost);
   assert.deepEqual(saved.bestSec.slice(0, 2), record.bestSec.slice(0, 2));
@@ -1742,7 +1795,7 @@ test('A storage event recovers a faster lap that another tab wrote during the fi
   await page.locator('#goBtn').click();
   await finishShortRace(page);
   const result = await page.evaluate(() => {
-    const key = 'nl-racing-feb-v1:sn3';
+    const key = 'nl-racing-feb-v2:sn3';
     const other = { laps: 1, bestLap: .06, ghost: { dt: .05, d: [1, 0, 0, 2, 0, 0] } };
     // Both tabs read an empty record. The browser delivers the first write after our finish.
     dispatchEvent(new StorageEvent('storage', { key, oldValue: null, newValue: JSON.stringify(other), storageArea: localStorage }));
@@ -1765,7 +1818,7 @@ test('A full browser keeps a usable ghost and preserves the last successful reco
       save.call(this, key, data);
     };
   });
-  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v1:sn3')));
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('nl-racing-feb-v2:sn3')));
   await page.locator('#goBtn').click();
   await finishShortRace(page, 80);
   const record = await saved();
@@ -1971,7 +2024,7 @@ test('Keyboard shortcuts and pause options survive a reload', async t => {
     const { VP, G, prefs: { ghost, line, aid, assist } } = window.__racing;
     return { car: VP.id, camera: G.camMode, ghost, line, aid, assist };
   });
-  assert.deepEqual(settings, { car: 'sn4', camera: 1, ghost: false, line: false, aid: true, assist: false });
+  assert.deepEqual(settings, { car: 'sn4', camera: 1, ghost: false, line: 'brake', aid: true, assist: false });
 });
 
 test('A replay seek restores the suspension pitch under braking', async t => {
@@ -3368,9 +3421,10 @@ test('A standard gamepad selects a car, drives and pauses', async t => {
   }
   await page.locator('#raceSetupBtn').focus();
   await press(0);
+  assert.equal(await page.evaluate(() => window.__racing.prefs.handling), 'simulation');
   await press(15);
   await press(0);
-  assert.equal(await page.evaluate(() => window.__racing.prefs.handling), 'simulation');
+  assert.equal(await page.evaluate(() => window.__racing.prefs.handling), 'damp');
   await press(1);
   assert.ok(await page.locator('#raceSetup').isHidden());
   await page.locator('#trackPick button').last().focus();

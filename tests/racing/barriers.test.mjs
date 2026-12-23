@@ -88,7 +88,7 @@ test('The guide calls for reverse only when a barrier blocks the front of the ca
     const cue = readGuidance(line, car, 0);
     assert.equal(cue.reason, 'Wall ahead');
     assert.equal(cue.action, 'brake');
-    assert.equal(cue.bar, -1);
+    assert.equal(cue.brakeIn, -1);
     assert.deepEqual(car, start);
     for (const [angle, gap] of [[0, nose + 1], [Math.PI / 2, .86], [Math.PI, 1.5]]) {
       approach(model, side, angle, gap, 0);
@@ -191,4 +191,41 @@ test('The rail panels follow each circuit without a fold or a crossing', () => {
       }
     }
   }
+});
+
+test('A shallow scrape along a jointed rail does not stop the car like a head-on crash', () => {
+  const model = createModel({ envelopes, lineOffsets });
+  model.prefs.layout = 'mapped';
+  model.loadLayout('spa');
+  const { car, track } = model, { N, X, Y, NX, NY, TX, TY, K } = track;
+  let contacts = 0;
+  for (const [id, degrees, speed, steer] of [['sn5', 8, 28, .15], ['sn5', 8, 20, .08], ['sn3', 12, 28, .15]]) {
+    model.applyCar(id);
+    for (let i = 0; i < N; i++) for (const side of [-1, 1]) {
+      // Use the straight rails. In a tight corner the same heading can be a real head-on hit.
+      if (track.pit?.side === side && track.pit.open[i]) continue;
+      if (Array.from({ length: 19 }, (_, q) => Math.abs(K[(i + q - 3 + N) % N])).some(bend => bend > .006)) continue;
+      model.placeCar(i);
+      const offset = side * (track.edges.wallAt(i, side) - 1.5);
+      const into = side * Math.sign(TX[i] * NY[i] - TY[i] * NX[i]);
+      Object.assign(car, {
+        x: X[i] + offset * NX[i], y: Y[i] + offset * NY[i],
+        psi: car.psi + into * degrees * Math.PI / 180, vx: speed, impact: 0,
+      });
+      model.syncWheels();
+      // Hit the rail, then steer away from it.
+      let hit = false;
+      for (let step = 0; step < 90; step++) {
+        const before = Math.hypot(car.vx, car.vy);
+        model.physStep(1 / 240, { delta: hit ? -into * steer : 0, thr: 0, brake: 0 });
+        if (!car.impact) continue;
+        hit = true;
+        contacts++;
+        const after = Math.hypot(car.vx, car.vy);
+        assert.ok(after > before / 2, `${id}, sample ${i}, side ${side}: ${before.toFixed(1)} to ${after.toFixed(1)} m/s`);
+        car.impact = 0;
+      }
+    }
+  }
+  assert.ok(contacts > 1000, String(contacts));
 });

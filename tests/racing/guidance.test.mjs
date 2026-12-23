@@ -29,22 +29,42 @@ test('The first Spa brake cue depends on the actual approach speed of the SN5', 
   setPosition(run, 28, 111);
   const approach = readGuidance(line, car, 0);
   assert.equal(approach.action, 'power');
-  assert.ok(approach.bar > 15 && approach.bar < 40);
+  assert.ok(approach.brakeIn > 25 && approach.brakeIn < 50);
   assert.ok(approach.target > 70 && approach.target < 90);
-  for (const [kmh, action] of [[112, 'brake'], [90, 'coast'], [60, 'power']]) {
+  for (const [kmh, action] of [[125, 'brake'], [112, 'coast'], [60, 'power']]) {
     setPosition(run, 45, kmh);
     const cue = readGuidance(line, car, 1);
     assert.equal(cue.action, action, kmh + ' km/h');
     assert.equal(cue.target, approach.target);
-    if (action !== 'coast') assert.equal(cue.bar, -1);
   }
+  // A faster car reaches its brake point sooner.
+  setPosition(run, 28, 90);
+  assert.ok(readGuidance(line, car, 2).brakeIn > approach.brakeIn);
 });
 
-test('The line leaves more room to slow down on damp pavement and with ABS off', () => {
-  const dry = spa().line.guide, damp = spa('damp').line.guide, abs = spa('simulation', true).line.guide;
-  assert.ok(damp.turn[68] < dry.turn[68]);
-  assert.ok(damp.brake[40] < dry.brake[40]);
-  assert.ok(dry.brake[40] < abs.brake[40]);
+test('The line leaves more room to slow down on damp pavement and for an on/off key', () => {
+  const dry = spa().line.guide.targets, damp = spa('damp').line.guide.targets;
+  for (const pedals of ['analog', 'keys']) {
+    assert.ok(damp[pedals][68] < dry[pedals][68]);
+    assert.ok(damp[pedals][40] < dry[pedals][40]);
+  }
+  assert.ok(dry.keys.every((speed, i) => speed <= dry.analog[i] + 1e-6));
+});
+
+test('A brake pedal follows the turn-in but a brake key comes up before it', () => {
+  const run = setup('spa', 'mapped');
+  setPosition(run, 39, 94);
+  const foot = readGuidance(run.line, run.car, 0, undefined, true);
+  const { plan } = foot, early = plan.effort[2];
+  assert.ok(early < -.4);
+  // The planned pressure falls in steps on the way to the apex.
+  const pressure = Array.from(plan.effort.slice(0, plan.count));
+  const release = pressure.findIndex(effort => effort > -.05);
+  const light = pressure.slice(2, release).filter(effort => effort > -.45 && effort < -.05);
+  assert.ok(light.length >= 3, light.length + ' samples of light pressure');
+  // Both laps reach a similar speed at the apex.
+  const key = readGuidance(run.line, run.car, 0);
+  assert.ok(Math.abs(foot.target - key.target) <= 3);
 });
 
 test('The mapped line leaves space for a correction on entry and still reaches the apex', () => {
@@ -67,10 +87,9 @@ test('The mapped line leaves space for a correction on entry and still reaches t
 
 test('The mapped Spa guide uses the approach speed to La Source', () => {
   const run = setup('spa', 'mapped');
-  setPosition(run, 3, 118);
+  setPosition(run, 3, 100);
   const entry = readGuidance(run.line, run.car, 0);
-  assert.equal(entry.action, 'power');
-  assert.ok(entry.bar > 30 && entry.bar < 48);
+  assert.ok(entry.brakeIn > 40 && entry.brakeIn < 75);
   assert.ok(entry.target >= 28 && entry.target <= 34);
   setPosition(run, 39, 94);
   const slow = readGuidance(run.line, run.car, 1);
@@ -85,7 +104,7 @@ test('The SN5 can coast into the Michigan hairpin without a second brake request
     setPosition(run, index, 25.8);
     assert.equal(readGuidance(run.line, run.car, 0).action, 'coast', 'sample ' + index);
   }
-  setPosition(run, 181, 28);
+  setPosition(run, 181, 34);
   assert.equal(readGuidance(run.line, run.car, 0).action, 'brake');
 });
 
@@ -93,34 +112,28 @@ test('The wet Michigan guide avoids a short throttle request before the next bra
   const run = setup('michigan', 'mapped', 'damp');
   setPosition(run, 57, 29);
   const { line, car } = run;
-  const cue = readGuidance(line, car, 1, { action: 'coast', since: 0 });
-  assert.ok(cue.bar > 0 && cue.bar < 2 * car.vx);
-  assert.equal(cue.action, 'coast');
-  car.vx = 4;
-  assert.equal(readGuidance(line, car, 2, cue).action, 'power');
+  let cue = readGuidance(line, car, 1);
+  assert.ok(cue.brakeIn > 0 && cue.brakeIn < 2 * car.vx);
+  setPosition(run, 58, 60);
+  cue = readGuidance(line, car, 1, { action: 'coast', since: 0 });
+  assert.ok(cue.brakeIn < .8 * car.vx);
+  assert.notEqual(cue.action, 'power');
+  setPosition(run, 57, 14);
+  assert.equal(readGuidance(line, car, 2).action, 'power');
 });
 
 test('A fast kink at Donington does not hide the slower turn that requires the brakes', () => {
   const run = setup('donington', 'mapped');
   setPosition(run, 360, 118);
-  const { bar } = readGuidance(run.line, run.car, 0);
-  assert.ok(bar > 20 && bar < 30);
+  const { brakeIn } = readGuidance(run.line, run.car, 0);
+  assert.ok(brakeIn > 20 && brakeIn < 45);
+  const slowest = Math.min(...run.line.guide.targets.keys.slice(380, 430)) * 3.6;
   for (const index of [367, 370, 376]) {
     setPosition(run, index, 125);
     const cue = readGuidance(run.line, run.car, 0);
-    assert.equal(cue.target, Math.floor(run.line.guide.turn[407] * 3.6));
-    if (index === 370) assert.equal(cue.action, 'brake');
+    assert.ok(Math.abs(cue.target - slowest) <= 1, `${cue.target} and ${slowest}`);
+    assert.equal(cue.action, index === 376 ? 'brake' : 'coast');
   }
-});
-
-test('The guide omits the next faster apex while the driver must still brake at Spa', () => {
-  const run = setup('spa', 'mapped');
-  setPosition(run, 692, 58);
-  assert.ok(readGuidance(run.line, run.car, 0).target > 65);
-  setPosition(run, 692, 65);
-  const cue = readGuidance(run.line, run.car, 0);
-  assert.equal(cue.action, 'brake');
-  assert.equal(cue.target, 0);
 });
 
 test('A steering correction at launch does not exhaust the available tire grip', () => {
@@ -170,8 +183,7 @@ test('The guide cancels a forward brake marker if the car loses grip or directio
   setPosition(run, 3, 118);
   const { car, line } = run;
   const approach = readGuidance(line, car, 0);
-  assert.equal(approach.action, 'power');
-  assert.ok(approach.target && approach.bar > 0);
+  assert.ok(approach.target && approach.brakeIn > 0 && approach.plan);
   for (const [reason, change] of [
     ['Wrong way', { psi: car.psi + Math.PI }],
     ['Reverse', { rev: true, vx: -2 }],
@@ -183,7 +195,8 @@ test('The guide cancels a forward brake marker if the car loses grip or directio
     assert.equal(cue.action, 'coast', reason);
     assert.equal(cue.reason, reason);
     assert.equal(cue.target, 0);
-    assert.equal(cue.bar, -1);
+    assert.equal(cue.brakeIn, -1);
+    assert.equal(cue.plan, null);
   }
 });
 
@@ -209,7 +222,7 @@ test('The guide does not switch pedals repeatedly at the grass recovery speed', 
     car.vx = speed;
     cue = readGuidance(line, car, i * .5, cue);
     assert.equal(cue.reason, 'Grass');
-    assert.equal(cue.bar, -1);
+    assert.equal(cue.brakeIn, -1);
     assert.equal(cue.target, 0);
     return cue.action;
   });
@@ -232,7 +245,7 @@ test('The guide waits for a spin to stop before it suggests a slow turn or a cha
   const drive = readGuidance(line, car, 1, turn);
   assert.equal(drive.reason, 'Reverse');
   assert.equal(drive.action, 'power');
-  assert.equal(drive.bar, -1);
+  assert.equal(drive.brakeIn, -1);
   assert.equal(drive.target, 0);
 });
 
@@ -248,7 +261,7 @@ test('The guide asks for a slow turn until the car points along the track', () =
   car.vx = 2;
   const roll = readGuidance(line, car, .5, turn);
   assert.equal(roll.action, 'coast');
-  assert.equal(roll.bar, -1);
+  assert.equal(roll.brakeIn, -1);
   assert.equal(roll.target, 0);
   car.psi = forward;
   assert.equal(readGuidance(line, car, 1, roll).action, 'power');

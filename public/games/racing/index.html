@@ -131,17 +131,17 @@
   <h2 id="raceSetupHeading">Race setup</h2>
   <h3 id="handlingLabel">Handling</h3>
   <div class="setup-choices handling-choices" role="group" aria-labelledby="handlingLabel">
-    <button class="btn" data-handling="original">
-      <b>Original</b>
-      <span>Original tires and brakes on dry asphalt.</span>
-    </button>
     <button class="btn" data-handling="simulation">
       <b>Simulation</b>
-      <span>Coupled tires, brakes, and differential on dry asphalt.</span>
+      <span>The most accurate car model, on dry asphalt.</span>
     </button>
     <button class="btn" data-handling="damp">
       <b>Damp track</b>
       <span>Less grip on wet asphalt. Optional light rain.</span>
+    </button>
+    <button class="btn" data-handling="original">
+      <b>Original</b>
+      <span>The first car model, for earlier records. It spins more easily.</span>
     </button>
   </div>
   <h3 id="layoutLabel">Spa · Monza · Donington</h3>
@@ -248,9 +248,9 @@
     <div><dt>Skip 5 seconds</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
   </dl>
   <h3>Racing line</h3>
-  <div class="guide-key"><span>Accelerate</span><span>Pedals off</span><span>Brake</span></div>
-  <p>Follow the arrows through the turn. Their color shows what to do now. On yellow, release both pedals and keep steering.</p>
-  <p>The white bar shows where you may need to brake at your current speed. Brake when the arrows turn red. Apex shows the estimated speed at the tightest part of the turn.</p>
+  <div class="guide-key"><span>Accelerate</span><span>Ease off</span><span>Brake</span></div>
+  <p>The color of the line shows what to do at that point. Start to brake where red begins. With triggers or pedals, ease off the brake as the line narrows into the turn. Accelerate where green begins.</p>
+  <p>The colors move with your speed. If you arrive too fast, red begins earlier. Apex shows the speed for the slowest part of the turn. Press L to show only the braking zones, or to hide the line.</p>
   <p>After a spin, release both pedals. Wait until the car stops sliding. When you see Ease on, use short presses of W without Shift. Steer back toward the track. To reverse, stop, release the brake, then press it again.</p>
   <p>With assists and the driver aid off, the pedal keys apply pressure gradually. They reduce power on grass. Hold Shift with a pedal key for full throttle or maximum braking.</p>
   <p>Use the pause menu to change assists or turn on the driver aid. Auto adjusts the resolution. Ultra adds live reflections and supports up to 4K.</p>
@@ -289,8 +289,8 @@
       <button class="btn hidden" id="oPad">Wheel setup</button>
     </div>
     <div id="lineHelp">
-      <div class="guide-key"><span>Accelerate</span><span>Pedals off</span><span>Brake</span></div>
-      <p>The white bar predicts where to brake. Apex estimates your speed at the tightest point of the turn.</p>
+      <div class="guide-key"><span>Accelerate</span><span>Ease off</span><span>Brake</span></div>
+      <p>Brake where red begins. The colors move with your speed.</p>
     </div>
   </div>
 </div>
@@ -622,12 +622,18 @@ function save() {
     else sessionRecords.delete(key);
   }
 }
-let prefs = { handling: 'original', assist: true, aid: false, ghost: true, ultra: false, cam: 0, car: 'sn3', track: 'ridge', line: true, wheelRot: 900, ffbGain: 60, ffbInv: false };
-try { const p = localStorage.getItem(KEY + '-prefs'); if (p) prefs = Object.assign(prefs, JSON.parse(p)); } catch (e) {}
+let prefs = { handling: 'simulation', assist: true, aid: false, ghost: true, ultra: false, cam: 0, car: 'sn3', track: 'ridge', line: true, wheelRot: 900, ffbGain: 60, ffbInv: false };
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY + '-prefs'));
+  // A visitor with laps from before Simulation became the default keeps the mode of those records.
+  if (saved ? !saved.handling : Object.keys(localStorage).some(key => key.startsWith(recordPrefix.original))) prefs.handling = 'original';
+  Object.assign(prefs, saved);
+} catch (e) {}
 if (prefs.layout !== 'legacy') prefs.layout = 'mapped';
 if (!Object.hasOwn(recordPrefix, prefs.handling)) prefs.handling = 'original';
 if (!['overcast', 'sunset', 'floodlights'].includes(prefs.lighting)) prefs.lighting = 'circuit';
 prefs.rain = prefs.rain === true;
+if (prefs.line !== 'brake') prefs.line = !!prefs.line;
 prefs.pad = cleanSettings(prefs.pad);
 function saveSettings(key, data) {
   try {
@@ -653,10 +659,11 @@ let LIVERY_STRIPES = false; // Konami code
    (Nm/deg, front/rear), roll centres = DSS static heights. Brake split = master-cylinder and caliper sizes from the DSS
    with the balance bar centred (SN3's listed 1 g pressures don't match its own master cylinders; SN5's do). Power = the pack's software discharge limit from the
    DSS (the 80 kW figure there is the fuse rating). Tyres: SN3 Hoosier R25B 20.5x7.0-13, SN4/SN5 Hoosier R20
-   16x7.5-10. Grip (mu) is fitted to SN5's skidpad test on 2026-09-27 (best 5.05 s, peak ~1.5 g) - see TY. */
+   16x7.5-10. Grip (mu) matches the peak of SN5's skidpad test on 2026-09-27 (~1.5 g). A perfect steady lap of the model
+   takes about 4.9 s, against the driver's best of 5.05 s. */
 /* Tyre: Pacejka shape coefficients from FEBSim two_track.py (generic, not TTC), with By lowered 13 -> 10 so the
    lateral peak sits at ~8.5 deg as on Hoosier R20/R25B data (13 put it at 6.5 deg: peaky). Peak mu falls with load as FSAE
-   Hoosiers do; mu0 and sens are fitted so SN5 matches its 2026-09-27 skidpad test (see calibrate notes in TY). */
+   Hoosiers do; mu0 and sens are fitted to the peak g of SN5's 2026-09-27 skidpad test, not to its lap time. */
 const TY = { Bx: 16, Cx: 1.58, Ex: 0.1, By: 10, Cy: 1.45, Ey: -0.8, mu0: 1.765, Fz0: 750, sens: 0.00022, crr: 0.012, sigma: 0.25, vLow: 3 };   // vLow: slip-ratio floor (m/s); below it the explicit chassis step would ring against the tyres' stiffness   // sigma: relaxation length (m), typical FSAE slick
 const tyreMu = Fz => Math.max(0.6, TY.mu0 - TY.sens * (Fz - TY.Fz0));
 function isSimulation() {
@@ -1492,8 +1499,8 @@ function advanceCar(dt, inp, free) {
    Speed: quasi-steady-state lap sim in the style of FEBSim / OpenLAP: corner speed from the car's grip
    with downforce, a forward pass limited by motor force and rear traction, a backward pass limited by
    braking grip, and the friction ellipse throughout, all measured from the driving physics itself. */
-function optimizeLine() {
-  const N = T.N, lim = Math.max(0.3, HALF_W - 1.1), n = new Float64Array(N);
+function lineLimits() {
+  const lim = Math.max(0.3, HALF_W - 1.1);
   function inset(insideCurvature) {
     // Leave room for the inside rear wheel on bends with a radius below 9.5 m.
     const rear = .4 * smooth(.105, .19, insideCurvature);
@@ -1502,8 +1509,10 @@ function optimizeLine() {
     const correction = TD.survey ? .6 * (1 - smooth(.01, .06, insideCurvature)) : 0;
     return Math.max(rear, correction);
   }
-  const left = Float64Array.from(T.K, k => lim - inset(k));
-  const right = Float64Array.from(T.K, k => -lim + inset(-k));
+  return { left: Float64Array.from(T.K, k => lim - inset(k)), right: Float64Array.from(T.K, k => -lim + inset(-k)) };
+}
+function optimizeLine() {
+  const N = T.N, n = new Float64Array(N), { left, right } = lineLimits();
   const px = k => T.X[k] + T.NX[k] * n[k], py = k => T.Y[k] + T.NY[k] * n[k];
   const curv = (ax, ay, bx, by, cx, cy) => { const cr = (bx - ax) * (cy - by) - (by - ay) * (cx - bx); return 2 * cr / Math.max(1e-9, Math.hypot(bx - ax, by - ay) * Math.hypot(cx - bx, cy - by) * Math.hypot(cx - ax, cy - ay)); };
   const W = k => (k % N + N) % N;
@@ -1664,7 +1673,7 @@ function measureEnvelope() {
     for (let i = 0; i < 240 * 3.6; i++) {
       // wind on road-wheel angle directly (the car's physical limit, not a device's), holding speed on the throttle
       const sp = Math.hypot(car.vx, car.vy), e = v - sp, d = Math.min(DELTA_MAX, 0.005 + (i / (240 * 3.2)) * Math.min(0.4, 0.12 + 3 / v));
-      physStep(dt, { delta: d, thr: e > -0.15 ? clamp(0.2 + e * 0.5, 0, 0.6) : 0, brake: e < -0.6 ? clamp(-e * 0.3, 0, 1) : 0 }, true);
+      physStep(dt, { delta: d, thr: e > -0.15 ? clamp((v > 20 ? 0.6 : 0.2) + e, 0, 1) : 0, brake: e < -0.6 ? clamp(-e * 0.3, 0, 1) : 0 }, true);
       const ay = Math.abs(car.r * sp), ok = Math.abs(sp - v) < 0.03 * v + 0.3 && Math.abs(Math.atan2(car.vy, car.vx)) < 0.17;
       win.push(ok ? ay : -1); rw.push(Math.atan2(car.vy, car.vx)); if (win.length > 60) { win.shift(); rw.shift(); }
       if (win.length === 60 && win.every(x => x >= 0)) {
@@ -1706,7 +1715,9 @@ function envFor(id) {
 }
 const envAt = (arr, v) => { const f = clamp(v / ENV_DV, 0, arr.length - 1.001), i = Math.floor(f); return arr[i] + (arr[i + 1] - arr[i]) * (f - i); };
 // The flying lap estimates the limit of the car. The live guide has separate speed thresholds.
-function lapSim(out, E = envFor(VP.id)) {
+// `grip` is the share of the cornering and braking limits that the driver uses. `brakeShare` gives the braking
+// that remains beside a share of the cornering grip: more of it means later, deeper trail braking.
+function lapSim(out, E = envFor(VP.id), { grip = 0.99, brakeShare = f => Math.sqrt(1 - f * f) } = {}) {
   const N = RL.N, { len, kap } = RL, m = VP.m, g = VP.g;
   const simulation = isSimulation();
   const slope = k => simulation ? elevation.cosine[k] : 1;
@@ -1721,7 +1732,7 @@ function lapSim(out, E = envFor(VP.id)) {
   }
   const distance = k => len[k] / slope(k);
   // 99%: the envelope is steady-state; the last 1% covers the transients of turn-in
-  const M = 0.99, lat = (v, k) => M * envAt(E.lat, v) * capacity(v, k), acc = v => M * envAt(E.acc, v), brk = v => M * envAt(E.brk, v);
+  const M = grip, lat = (v, k) => M * envAt(E.lat, v) * capacity(v, k), acc = v => M * envAt(E.acc, v), brk = v => M * envAt(E.brk, v);
   // rear-tyre traction for driving out of a corner, at the rears' real (load-sensitive) grip, with the load the
   // acceleration itself moves onto them. No assists: a driver keeps ~12% of the rear grip in hand by feel
   const capT = prefs.assist ? 0.95 : 0.88, dragF = v => AIR * VP.CdA * v * v;
@@ -1759,7 +1770,7 @@ function lapSim(out, E = envFor(VP.id)) {
     if (ok(hi)) lo = hi; else for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (ok(mid)) lo = mid; else hi = mid; }
     vc[k] = lo;
   }
-  const ell = (v, k) => Math.sqrt(Math.max(0, 1 - (v * v * Math.abs(kap[k]) / lat(v, k)) ** 2));
+  const ell = (v, k) => brakeShare(Math.min(1, v * v * Math.abs(kap[k]) / lat(v, k)));
   let k0 = 0; for (let k = 1; k < N; k++) if (vc[k] < vc[k0]) k0 = k;
   fw[k0] = vc[k0];
   for (let q = 0; q < N; q++) { const k = (k0 + q) % N, j = (k + 1) % N, v = fw[k];
@@ -1784,19 +1795,27 @@ function lapSim(out, E = envFor(VP.id)) {
     // At low speed, steering lock limits the measured lateral acceleration.
     // Estimate tire grip at the speed where full lock can reach the friction limit.
     const gripSpeed = Math.sqrt(VP.mu * g * VP.L / Math.tan(DELTA_MAX));
+    const target = (envelope, options) => {
+      const lap = { v: new Float64Array(N), phase: new Uint8Array(N) };
+      lapSim(lap, envelope, options);
+      return lap.v;
+    };
+    // Without ABS the driver must also keep the front tires rolling.
+    const brakes = share => ({ ...E, brk: E.brk.map((a, v) => share * (prefs.assist ? a : Math.min(a, VP.keyBrakeDecel + dragF(v * ENV_DV) / m))) });
+    const release = prefs.handling === 'damp' ? .60 : .70;
+    const grade = k => g * T.HD[k] * slope(k);
     out.guide = buildGuidance(RL, {
-      track: T, vehicle: VP, slipFloor: TY.vLow, top: vcap, distanceAt: distance,
-      // The initial slope of the lateral tire curve is By × Cy per radian.
-      cornerDragFactor: m / (rollingMass * TY.By * TY.Cy),
+      track: T, vehicle: VP, slipFloor: TY.vLow,
+      targets: {
+        analog: target(brakes(1), { grip: .90, brakeShare: f => (1 - f ** 1.6) ** (1 / 1.6) }),
+        keys: target(brakes(.85), { grip: .85, brakeShare: f => clamp((release - f) / .40, 0, 1) }),
+      },
       lateral: (v, k) => envAt(E.lat, Math.max(v, gripSpeed)) * capacity(v, k),
-      acceleration: v => envAt(E.acc, v),
+      power: (v, k) => envAt(E.acc, v) - grade(k),
+      braking: (v, k) => envAt(E.brk, v) + grade(k),
       coast(v, k) {
         const load = Math.max(0, m * normal(v, k) + AIR * VP.ClA * v * v);
-        return (TY.crr * load + dragF(v) + m * g * T.HD[k] * slope(k)) / rollingMass;
-      },
-      braking(v, k) {
-        const available = Math.max(0, envAt(E.brk, v) - dragF(v) / m) * capacity(v, k);
-        return prefs.assist ? .82 * available : .88 * Math.min(available, VP.keyBrakeDecel);
+        return (TY.crr * load + dragF(v)) / rollingMass + grade(k);
       },
     });
   }
@@ -2608,7 +2627,7 @@ function ffbTorque() {
   return clamp((atWheel + damp) / 25, -1, 1);                                          // 25 Nm at the rim = full scale (FSAE steering is heavy: ~16 Nm at 1 g)
 }
 function ffbUpdate(now) {
-  if (!FFB.dev || !FFB.r || FFB.testing || now - FFB.last < 16) return; FFB.last = now;
+  if (!FFB.dev || !FFB.r || FFB.testing || now - FFB.last < 6) return; FFB.last = now;
   const live = !G.paused && (G.mode === 'racing' || G.mode === 'countdown' || G.mode === 'done');
   if (!live) FFB.prevTime = null;
   const f = live ? ffbTorque() * (prefs.ffbInv ? -1 : 1) * (prefs.ffbGain ?? 60) / 100 : 0;
@@ -2684,7 +2703,18 @@ function padTick() {
 }
 // the line doesn't depend on the device; refresh the title (bindings, previews) when one connects
 function resimForDevice() { if (G.mode === 'title' && !SU.on) { refreshSim(); paintLine(); refreshTitle(); } }
-function padStart() { padUI(); if (!padRaf) padRaf = requestAnimationFrame(padTick); resimForDevice(); }
+function padStart() {
+  padUI();
+  if (!padRaf) {
+    padRaf = requestAnimationFrame(padTick);
+    // Callbacks run in request order. Read a device that connects during a race before the physics of the same frame.
+    if (rafId && G.mode !== 'title') {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+  resimForDevice();
+}
 addEventListener('gamepadconnected', padStart);
 addEventListener('gamepaddisconnected', e => { heldButtons.delete(e.gamepad?.index); if (e.gamepad?.index === chosenPad) chosenPad = -1; padUI(); resimForDevice(); if (SU.on && !listPads().some(p => p.index === SU.pad)) endSetup(); });
 
@@ -2734,7 +2764,16 @@ function cycleCam() {
   refreshOpts();
   wake();
 }
-function toggleLine() { prefs.line = !prefs.line; savePrefs(); paintLine(); refreshOpts(); if (!G.paused && G.mode !== 'title') toast('', prefs.line ? 'Racing line on' : 'Racing line off', 'n', 0.9); wake(); }
+// The full line, then only the parts where the driver must brake, then no line.
+const lineNames = new Map([[true, 'On'], ['brake', 'Braking'], [false, 'Off']]);
+function toggleLine() {
+  prefs.line = prefs.line === true ? 'brake' : !prefs.line;
+  savePrefs();
+  paintLine();
+  refreshOpts();
+  if (!G.paused && G.mode !== 'title') toast('', 'Racing line: ' + lineNames.get(prefs.line).toLowerCase(), 'n', 0.9);
+  wake();
+}
 function toggleAid() { prefs.aid = !prefs.aid; savePrefs(); vdReset(); RAWK.d = 0; refreshOpts(); if (!G.paused && G.mode !== 'title') toast('', prefs.aid ? 'Driver aid on' : 'Driver aid off', 'n', 0.9); wake(); }
 function toggleAssist() {
   prefs.assist = !prefs.assist;
@@ -2917,7 +2956,7 @@ function refreshTitle() {
   $('watchBest').disabled = !bestGhost;
   $('watchBest').querySelector('span').textContent = bestGhost ? 'Replay best' : 'Personal best';
   dg('tSim', fmt(SIM[VP.id]));
-  const context = TD.name + ' · ' + VP.name + (isSimulation() ? ' · ' + handlingLabel[prefs.handling] : '');
+  const context = TD.name + ' · ' + VP.name + (prefs.handling === 'simulation' ? '' : ' · ' + handlingLabel[prefs.handling]);
   for (const label of document.querySelectorAll('.race-context')) label.textContent = context;
   refreshOpts();
 }
@@ -2935,14 +2974,16 @@ function refreshOpts() {
   }
   $('rainChoice').classList.toggle('hidden', prefs.handling !== 'damp');
   const mode = prefs.handling === 'damp' && prefs.rain ? 'Light rain' : handlingLabel[prefs.handling];
-  $('raceSetupBtn').querySelector('span').textContent = isSimulation() ? mode : 'Race setup';
-  $('raceSetupBtn').classList.toggle('active', isSimulation() || prefs.lighting !== 'circuit');
+  $('raceSetupBtn').querySelector('span').textContent = prefs.handling === 'simulation' ? 'Race setup' : mode;
+  $('raceSetupBtn').classList.toggle('active', prefs.handling !== 'simulation' || prefs.lighting !== 'circuit');
   $('raceSetupBtn').title = 'Race setup · ' + mode;
   for (const [id, value] of [['oGhost', prefs.ghost], ['oAssist', prefs.assist], ['oAid', prefs.aid],
-    ['oLine', prefs.line], ['setupAssist', prefs.assist], ['setupAid', prefs.aid], ['setupRain', prefs.rain]]) {
+    ['setupAssist', prefs.assist], ['setupAid', prefs.aid], ['setupRain', prefs.rain]]) {
     $(id).querySelector('b').textContent = value ? 'On' : 'Off';
     $(id).setAttribute('aria-pressed', value);
   }
+  $('oLine').querySelector('b').textContent = lineNames.get(prefs.line);
+  $('oLine').setAttribute('aria-pressed', !!prefs.line);
   $('oCam').querySelector('b').textContent = raceCameras[G.camMode];
   const label = prefs.ultra ? 'Ultra' : 'Auto';
   $('oGraphics').querySelector('b').textContent = label;
@@ -3511,21 +3552,33 @@ function driverInputs(dt, remaining) {
       if (--key.steps === 0) keys.delete(code);
     }
   }
-  // a wheel drives the car directly: its angle through the car's steering ratio, pedals as they are
-  if (PAD.kind === 'wheel' && !ks && !kt && !kb) return { delta: PAD.steerDeg * Math.PI / 180 / VP.rack, thr: PAD.thr, brake: PAD.brake };
+  const device = steeringDevice(ks);
+  if (device === 'wheel') {
+    // a wheel drives the car directly: its angle through the car's steering ratio, pedals as they are
+    const delta = PAD.steerDeg * Math.PI / 180 / VP.rack;
+    RAWK.d = clamp(delta, -DELTA_MAX, DELTA_MAX);
+    if (prefs.aid) vdReset();
+    if (!kt && !kb) return { delta, thr: PAD.thr, brake: PAD.brake };
+  }
   const digital = !!(ks || kt || kb) || PAD.kind !== 'pad';
   // driving aid on: keyboard (or a gamepad) goes through the virtual driver; keys win while held
-  if (prefs.aid) {
+  if (prefs.aid && device !== 'wheel') {
     const it = digital ? { digital, steer: ks, thr: kt ? 1 : 0, brake: kb ? 1 : 0 } : { digital, steer: clamp(PAD.steer * prefs.pad.sensitivity / 100, -1, 1), thr: PAD.thr, brake: PAD.brake };
     const demand = virtualDriver(dt, it, envFor(VP.id));
     // A brake ramp can continue after the driver releases the reverse control.
     if (isSimulation()) demand.reversePedal = it.thr ? 0 : it.brake;
     return demand;
   }
-  if (digital) {
+  const speed = Math.hypot(car.vx, car.vy);
+  if (device === 'stick') {
+    RAWK.keyboard = false;
+    const slide = car.vx > 3 ? Math.atan2(car.vy, car.vx) : 0;
+    RAWK.d = stickSteer(RAWK.d, PAD.steer, keyLock(speed), slide, car.r, prefs.pad, dt);
+  } else if (device === 'keys') {
     const steer = RAWK.keyboard ? keyboardSteer : keySteer;
-    const speed = Math.hypot(car.vx, car.vy);
     RAWK.d = steer(RAWK.d, ks, speed, dt);
+  }
+  if (digital) {
     if (!prefs.assist && !fullPedal) {
       // Keep the same time to press the pedal through its shorter travel on grass.
       // Use the rear tire with more grass contact. Shift retains full pedal travel.
@@ -3540,13 +3593,23 @@ function driverInputs(dt, remaining) {
     }
     return { delta: RAWK.d, thr: kt ? 1 : 0, brake: kb ? 1 : 0 };
   }
-  RAWK.keyboard = false;
-  const slide = car.vx > 3 ? Math.atan2(car.vy, car.vx) : 0;
-  RAWK.d = stickSteer(RAWK.d, PAD.steer, keyLock(Math.hypot(car.vx, car.vy)), slide, car.r, prefs.pad, dt);
   // Brake strength limits braking only. Reverse keeps the full trigger travel.
   return { delta: RAWK.d, thr: PAD.thr, brake: PAD.brake, reversePedal: isSimulation() && PAD.brake ? PAD.raw.brake : undefined };
 }
-const RAWK = { d: 0, keyboard: false, holdSeconds: 0, returnTime: 0 };
+const RAWK = { d: 0, keyboard: false, holdSeconds: 0, returnTime: 0, device: '', wheelRest: 0 };
+// The last device that steered keeps the steering, so a pedal key does not center the wheel or the stick.
+// An idle wheel or controller does not take the steering from the keys until it moves.
+function steeringDevice(key) {
+  if (key) {
+    RAWK.device = 'keys';
+    RAWK.wheelRest = PAD.steerDeg;
+  } else if (PAD.kind === 'wheel') {
+    if (RAWK.device !== 'keys' || Math.abs(PAD.steerDeg - RAWK.wheelRest) > 3 || PAD.thr > .05 || PAD.brake > .05) RAWK.device = 'wheel';
+  } else if (PAD.kind === 'pad') {
+    if (RAWK.device !== 'keys' || PAD.steer) RAWK.device = 'stick';
+  } else RAWK.device = 'keys';
+  return RAWK.device;
+}
 // A held key approaches the steering angle for full cornering grip at this speed.
 // Add the understeer angle and a margin that lets the front tires slide.
 function keyLock(v) {
@@ -3561,7 +3624,8 @@ function keySteer(d, key, v, dt) {
     ? lerp(.3, prefs.handling === 'damp' ? .55 : .45, smooth(12, 16, v))
     : v <= 15 ? .3 : .45;
   const tgt = key * lim, back = Math.abs(tgt) < Math.abs(d) || tgt * d < 0;
-  const rate = clamp(lock / turnTime, .2, 1.4) * (back ? 2.5 : 1);
+  // A released key must not undo in one tap what several taps built up. The opposite key returns faster.
+  const rate = clamp(lock / turnTime, .2, 1.4) * (back ? key ? 2.5 : 1.5 : 1);
   return d + clamp(tgt - d, -rate * dt, rate * dt);
 }
 function keyboardSteer(d, key, v, dt) {
@@ -3573,7 +3637,7 @@ function keyboardSteer(d, key, v, dt) {
   if (d && key * d <= 0) {
     const reversal = key && !car.brk ? smooth(17, 20, v) * smooth(.12, .2, RAWK.holdSeconds) : 0;
     const response = 1 + (prefs.handling === 'damp' ? 1 : 2) * reversal;
-    rate = lerp(rate, key ? 3 : 2, smooth(.04, .08, RAWK.returnTime * response));
+    rate = lerp(rate, key ? 3 : 1, smooth(.04, .08, RAWK.returnTime * response));
     RAWK.returnTime += dt;
   } else {
     RAWK.holdSeconds = d && RAWK.returnTime === 0 ? RAWK.holdSeconds + dt : dt;
@@ -3672,7 +3736,6 @@ function tick(now) {
   lastT = now;
   let refresh = G.dirty || !G.camInit;
   G.dirty = false;
-  ffbUpdate(now);
   if (replay) {
     if (replay.seek) restoreReplayMotion();
     else if (moving) G.t += dt;
@@ -3712,6 +3775,8 @@ function tick(now) {
     }
     if (G.mode === 'done') { G.finishT += dt; if (G.finishT > 1.6) showResults(); }
   }
+  // Send the torque of this frame's physics. A frame of delay makes a strong wheel oscillate on the straights.
+  ffbUpdate(now);
   // The car can change position on the grid before the first physics step.
   const subject = replay?.car ?? (G.mode === 'countdown' ? car : livePose.sample(previous, acc));
   const frameTime = replay ? G.t : Math.max(0, G.t - DT + acc);
@@ -3792,8 +3857,10 @@ function tick(now) {
   if (rain) scene.fog.density *= 1.14;
   rain?.update(camera, { time: frameTime, speed: v, height: canvas.height, quality, view, lightSpray: circuitLight.lightSpray });
   if (!parked) {
-    const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t) : null;
-    updateInstruments(subject, gpos, v * 3.6, cue, PAD.kind === 'pad' ? PAD.keys : PAD.kind);
+    const keys = RAWK.device === 'keys';
+    const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t, !!PAD.kind && !keys) : null;
+    const shown = prefs.line === 'brake' && cue?.plan && cue.action !== 'brake' ? null : cue;
+    updateInstruments(subject, gpos, v * 3.6, shown, keys ? '' : PAD.kind === 'pad' ? PAD.keys : PAD.kind);
   }
   if (G.toastT > 0) {
     G.toastT -= running ? dt : 0;

@@ -64,10 +64,11 @@ export function stickLimit(gripAngle, s) {
   return Math.min(DELTA_MAX, DELTA_MAX * share ** (s.speed / 100) * s.sensitivity / 100);
 }
 // `slide` is the angle between the car and its direction of travel. Allow that much extra lock to catch a slide.
-// Take it away as the car starts to turn back (`yawRate`). Late counter-steer causes a second spin the other way.
+// Take it away as the car starts to turn back (`yawRate`). A driver reacts about 0.2 s late, and
+// late counter-steer causes a second spin the other way.
 export function stickSteer(angle, input, gripAngle, slide, yawRate, s, dt) {
   const limit = stickLimit(gripAngle, s), side = Math.sign(input);
-  const extra = Math.max(0, Math.min(slide * side, (slide - .1 * yawRate) * side));
+  const extra = Math.max(0, Math.min(slide * side, (slide - .2 * yawRate) * side));
   const reach = Math.min(DELTA_MAX, limit + extra);
   const target = input * reach;
   const seconds = .4 * (1 - s.response / 100);

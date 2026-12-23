@@ -41,7 +41,7 @@ test('Speed sensitivity, slides and steering speed set the wheel angle', () => {
   assert.ok(Math.abs(stickSteer(0, 1, grip, .2, 0, instant, 1 / 240) - .3) < 1e-9);
   assert.ok(Math.abs(stickSteer(0, -1, grip, .2, 0, instant, 1 / 240) + .1) < 1e-9);
   // The extra lock goes away as the car turns back.
-  assert.ok(Math.abs(stickSteer(0, 1, grip, .2, 1, instant, 1 / 240) - .2) < 1e-9);
+  assert.ok(Math.abs(stickSteer(0, 1, grip, .2, .5, instant, 1 / 240) - .2) < 1e-9);
   assert.ok(Math.abs(stickSteer(0, 1, grip, .2, 3, instant, 1 / 240) - .1) < 1e-9);
   let angle = 0, steps = 0;
   while (angle < grip - 1e-9) { angle = stickSteer(angle, 1, grip, 0, 0, s, 1 / 240); steps++; }
@@ -297,7 +297,7 @@ test('Each direction moves to the control in that direction', async t => {
   await page.clock.runFor(50);
   // The race setup has rows of three, two and four choices.
   await page.locator('#raceSetupBtn').click();
-  await page.locator('[data-handling=damp]').focus();
+  await page.locator('[data-handling=original]').focus();
   assert.deepEqual(await go('dddu'), ['legacy', 'floodlights', 'setupAid', 'floodlights']);
   await page.keyboard.press('Escape');
   // Each setting has its own row, so down always reaches the next one.
