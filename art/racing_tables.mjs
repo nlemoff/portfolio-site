@@ -1,4 +1,5 @@
 // Run node art/racing_tables.mjs after a change to the circuits or vehicle dynamics.
+// Run node art/racing_lines.mjs first if the change moves the fastest path through a mapped circuit.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -44,9 +45,11 @@ export function createModel({ lineOffsets = {}, envelopes = {} } = {}) {
     ${section('function trackH(', 'const canvas =')}
     let RL;
     ${section('const envAt =', '// simulated lap and card stats')}
+    ${section('function driveLap(', '// the simulated lap as a telemetry trace')}
     return {
       TRACK_IDS, CAR_IDS, recordPrefix, prefs, ENV, loadLayout, buildRacingLine, applyCar, envFor,
       buildLap() { RL = buildRacingLine(); lapSim(RL); return RL; },
+      lineLimits, lapSim, envAt, motorForce, driveLap, set line(line) { RL = line; }, get line() { return RL; },
       get track() { return T; }, VP, car, project, physStep, placeCar, syncWheels, virtualDriver, vdReset, PEAK,
     };
   `, Object.keys(imports), { filename: 'racing/index.html' });
@@ -72,7 +75,9 @@ function vector(values, indent) {
 }
 
 function generate() {
-  const model = createModel();
+  const fastest = JSON.parse(readFileSync(new URL('racing_lines.json', import.meta.url), 'utf8'));
+  const lineOffsets = Object.fromEntries(Object.entries(fastest).map(([key, path]) => [key, Float64Array.from(path)]));
+  const model = createModel({ lineOffsets });
   const lines = ['export const lineOffsets = {'];
   for (const layout of ['legacy', 'mapped']) {
     model.prefs.layout = layout;

@@ -1,0 +1,45 @@
+#padSettings { width: min(94vw, 50em); padding-top: 0; scroll-padding: 11em 0 1.5em; }
+#padSettings .close { top: .5em; z-index: 3; }
+#padSettings h3 { margin: 1.35em 0 .55em; text-transform: uppercase; letter-spacing: .1em; font-size: .87em; }
+.pad-live {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -2em;
+  padding: 1.5em 2em .9em;
+  background: #112032;
+  border-bottom: 1px solid #afc7ed29;
+}
+.pad-live h2 { margin: 0 0 .3em; font-size: 2.2em; }
+.pad-live > [aria-hidden] { display: grid; grid-template-columns: 8.4em 1fr; gap: 0 1.5em; align-items: center; }
+.pad-live svg { width: 100%; overflow: visible; background: #060f1d; }
+#padCurve { fill: none; stroke: var(--gold); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#padDot { fill: white; }
+.pad-meter { display: grid; grid-template-columns: 4.8em 1fr; align-items: center; font-size: .9em; line-height: 1.55; }
+.pad-meter i { position: relative; height: .55em; background: #344358; }
+.pad-meter b { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--gold); }
+#padAngles { margin: .5em 0 0; font-size: .9em; }
+#padSettings .pad-presets { grid-template-columns: repeat(3, 1fr); margin-top: 1.1em; }
+.pad-presets .btn { justify-content: center; }
+.pad-grid { display: grid; gap: .3em; }
+.pad-row { display: grid; grid-template-columns: 15em 1fr 3em; align-items: center; column-gap: 1.4em; padding: .3em .5em; margin: 0 -.5em; border-radius: .3em; font-weight: 700; }
+.pad-row:focus-within { background: #ffffff12; }
+.pad-row output { grid-area: 1 / 3 / 3; text-align: right; color: var(--gold); }
+.pad-row input { grid-area: 1 / 2 / 3; width: 100%; height: 1.5em; margin: 0; accent-color: var(--gold); cursor: pointer; }
+.pad-row:has(:disabled) { opacity: .45; }
+.pad-row small { grid-column: 1; font-size: .85em; font-weight: 500; color: var(--muted); }
+.pad-row small:empty { display: none; }
+#padSettings input:focus-visible, #padSettings input.pf { outline: 2px solid white; outline-offset: 2px; }
+#padSettings .menu { display: flex; justify-content: flex-end; align-items: center; gap: .7em; margin-top: 1.5em; }
+#padSettings .menu .btn { padding: .7em 1.2em; font-weight: 700; border: 1px solid #ffffff3b; border-radius: .3em; }
+#padSettings .menu .go { color: var(--navy); background: var(--gold); border-color: var(--gold); }
+#padSaved:empty { display: none; }
+@media (max-width: 550px) {
+  .pad-live { margin: 0 -1em; padding: 1em 1em .7em; }
+  .pad-row { grid-template-columns: 1fr 1fr 2.8em; column-gap: .8em; }
+}
+@media (max-height: 420px) {
+  #padSettings { scroll-padding-top: 8em; }
+  .pad-live { padding-block: .6em .5em; }
+  .pad-live h2 { font-size: 1.5em; }
+}
