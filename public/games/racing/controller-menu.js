@@ -2,6 +2,7 @@
 import {
   assignButton, buttonName, cleanSettings, defaultSettings, matchPreset, PRESETS, shapeStick, SLIDERS,
 } from './controller.js';
+import { moveFocus } from './menu-focus.js';
 
 const GROUPS = [
   ['Steering', [
@@ -153,19 +154,13 @@ export function createControllerMenu({ load, save, limitAt, aided, rumble, openW
     },
     // Left and right change a slider. Other directions move between the controls.
     navigate(direction) {
-      const controls = [...dialog.querySelectorAll('.btn:enabled, input:enabled')].filter(el => el.offsetParent);
       const active = document.activeElement;
       if (active.type === 'range' && (direction === 'left' || direction === 'right')) {
         active.valueAsNumber += direction === 'left' ? -1 : 1;
         active.dispatchEvent(new Event('input', { bubbles: true }));
         return;
       }
-      const step = direction === 'up' || direction === 'left' ? -1 : 1;
-      const i = controls.indexOf(active);
-      const next = controls[i < 0 ? 0 : (i + step + controls.length) % controls.length];
-      next.classList.add('pf');
-      next.focus();
-      next.scrollIntoView({ block: 'nearest' });
+      moveFocus(dialog, direction, '.btn:enabled, input:enabled');
     },
   };
 }

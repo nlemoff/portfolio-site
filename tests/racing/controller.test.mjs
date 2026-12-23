@@ -103,7 +103,7 @@ test('A controller alone can open, tune, save and close the settings', async t =
   assert.ok(await page.locator('#padSettings').isVisible());
   assert.equal(await page.locator('#padName').textContent(), 'DualSense Wireless Controller');
   assert.equal(await page.evaluate(() => document.activeElement.dataset.preset), 'standard');
-  await press(13); await press(13);
+  await press(13);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'pad-sensitivity');
   await press(14);
   assert.equal((await pad()).sensitivity, 99);
@@ -268,4 +268,40 @@ test('Late and heavy counter-steer still catches most slides', async t => {
     return caught / total;
   });
   assert.ok(caught > .8, String(caught));
+});
+
+test('Each direction moves to the control in that direction', async t => {
+  const { page, press, stick } = await openGame(t);
+  const active = () => page.evaluate(() => {
+    const el = document.activeElement;
+    return el.id || el.dataset.car || el.dataset.track || el.dataset.handling || el.dataset.layout || el.dataset.lighting;
+  });
+  const go = async directions => {
+    const path = [];
+    for (const direction of directions) {
+      await press({ u: 12, d: 13, l: 14, r: 15 }[direction]);
+      path.push(await active());
+    }
+    return path;
+  };
+  // The first press shows the selected car. Down and up keep the column.
+  assert.deepEqual(await go('drl'), ['sn3', 'sn4', 'sn3']);
+  assert.deepEqual(await go('drrrrrd'), ['ridge', 'michigan', 'spa', 'monza', 'donington', 'donington', 'goBtn']);
+  assert.deepEqual(await go('uu'), ['donington', 'sn5']);
+  // A diagonal push moves once.
+  await page.locator('[data-track=spa]').focus();
+  await stick(.9, .7);
+  await page.clock.runFor(100);
+  assert.equal(await active(), 'monza');
+  await stick(0);
+  await page.clock.runFor(50);
+  // The race setup has rows of three, two and four choices.
+  await page.locator('#raceSetupBtn').click();
+  await page.locator('[data-handling=damp]').focus();
+  assert.deepEqual(await go('dddu'), ['legacy', 'floodlights', 'setupAid', 'floodlights']);
+  await page.keyboard.press('Escape');
+  // Each setting has its own row, so down always reaches the next one.
+  await page.locator('#tPad').click();
+  await page.locator('#pad-sensitivity').focus();
+  assert.deepEqual(await go('ddu'), ['pad-speed', 'pad-curve', 'pad-speed']);
 });

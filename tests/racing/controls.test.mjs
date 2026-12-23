@@ -3374,7 +3374,9 @@ test('A standard gamepad selects a car, drives and pauses', async t => {
   await press(1);
   assert.ok(await page.locator('#raceSetup').isHidden());
   await page.locator('#trackPick button').last().focus();
-  await press(15); // Skip the unavailable replay.
+  await press(13);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'goBtn');
+  await press(14); // Skip the unavailable replay.
   assert.equal(await page.evaluate(() => document.activeElement.id), 'watchSim');
   await press(0);
   assert.equal(await page.evaluate(() => window.__racing.G.mode), 'replay');

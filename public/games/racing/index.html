@@ -515,6 +515,7 @@ import { roadProfile, tireLoads, tireSurface } from './road.js';
 import { createDriveline, DELTA_MAX, frontWheelAngle, rollingForce } from './driveline.js';
 import { buttonName, cleanSettings, isPlayStation, shapeBrake, shapeStick, shapeThrottle, stickLimit, stickSteer } from './controller.js';
 import { createControllerMenu } from './controller-menu.js';
+import { moveFocus } from './menu-focus.js';
 
 /* ---------------------------------------------------------------- utilities */
 const $ = id => document.getElementById(id);
@@ -2230,11 +2231,11 @@ function readPad(p) {
     PAD.steer = -shapeStick(ax, prefs.pad);
     PAD.thr = shapeThrottle(bval(b[buttons.throttle]), prefs.pad);
     PAD.brake = shapeBrake(PAD.raw.brake, prefs.pad);
-    // Moving the stick to test it must not move between the controller settings.
-    const nav = padMenu.open ? 0 : 1;
+    // Moving the stick to test it must not move between the controller settings. A diagonal moves one way only.
+    const nav = !padMenu.open, across = nav && Math.abs(ax) > .6 && Math.abs(ax) > Math.abs(ay), along = nav && Math.abs(ay) > .6 && !across;
     Object.assign(act, { start: down(buttons.start), restart: down(buttons.restart), cam: down(buttons.cam), line: down(buttons.line),
       confirm: down(0), back: down(1), prevCar: down(4), nextCar: down(5),
-      up: down(12) || ay * nav < -0.6, down: down(13) || ay * nav > 0.6, left: down(14) || ax * nav < -0.6, right: down(15) || ax * nav > 0.6 });
+      up: down(12) || (along && ay < 0), down: down(13) || (along && ay > 0), left: down(14) || (across && ax < 0), right: down(15) || (across && ax > 0) });
   } else { PAD.steer = clamp(-(p.axes[0] || 0), -1, 1); PAD.steerDeg = PAD.steer * (prefs.wheelRot || 900) / 2; PAD.thr = PAD.brake = 0; }
   if (bd) {
     if (bd.steer) PAD.steer = -clamp(norm(p, bd.steer), -1, 1);
@@ -2249,15 +2250,6 @@ function readPad(p) {
   return act;
 }
 function curOverlay() { for (const id of ['setup', 'pause', 'results', 'title']) if (!$(id).classList.contains('hidden')) return $(id); return null; }
-function moveFocus(panel, direction) {
-  const buttons = [...panel.querySelectorAll('.btn:enabled')].filter(button => button.offsetParent);
-  if (!buttons.length) return;
-  const i = buttons.indexOf(document.activeElement);
-  const step = direction === 'up' || direction === 'left' ? -1 : 1;
-  const next = i < 0 ? 0 : (i + step + buttons.length) % buttons.length;
-  buttons[next].classList.add('pf');
-  buttons[next].focus();
-}
 function padAction(a) {
   if (pendingStart) return;
   if (G.photo) {
@@ -2673,10 +2665,6 @@ function padTick() {
       padPrev = act;
       return;
     }
-    // Hold the d-pad to keep moving a slider.
-    const held = act.left ? 'left' : act.right ? 'right' : '', now = performance.now();
-    if (!held || !padPrev[held]) padHold = now + 400;
-    else if (now > padHold && document.activeElement.type === 'range') { padHold = now + 40; padMenu.navigate(held); }
   }
   // An assigned button can also be a menu button. Use the menu action in a menu and the assigned action on track.
   const menu = PAD.kind === 'pad' && !!(replay || curOverlay() || document.querySelector('dialog[open]'));
@@ -2684,6 +2672,13 @@ function padTick() {
     if (!act[a] || padPrev[a]) continue;
     if (PAD.kind === 'pad' && (MENU_ACTIONS.includes(a) ? !menu : menu && (MENU_BUTTONS.includes(prefs.pad.buttons[a]) || (G.mode === 'title' && [4, 5].includes(prefs.pad.buttons[a]))))) continue;
     padAction(a);
+  }
+  // Hold a direction to keep moving through a menu or to keep changing a slider.
+  const held = ['up', 'down', 'left', 'right'].find(direction => act[direction]), now = performance.now();
+  if (!held || !padPrev[held]) padHold = now + 400;
+  else if (menu && !replay && !G.photo && now > padHold) {
+    padHold = now + (document.activeElement.type === 'range' && (held === 'left' || held === 'right') ? 40 : 130);
+    padAction(held);
   }
   padPrev = act;
 }
