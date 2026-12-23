@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { waterPaths } from './water-paths.js';
+import { limitMipLevels } from './graphics.js';
 
 const tirePaths = `
   uniform highp sampler2D paths;
@@ -180,7 +181,7 @@ export function dampRoad({ scene, track, surfaces }, effects) {
     mirrorProjection: { value: mirror.projection }, roadPlane: { value: mirror.roadPlane },
     hasMirror: { value: 0 }, rainTime: { value: -1 },
   };
-  const hidden = ['Asphalt', 'Curb', 'Shoulder', 'Apron', 'Retaining wall', 'Racing line']
+  const hidden = ['Asphalt', 'Pit lane', 'Curb', 'Shoulder', 'Apron', 'Retaining wall', 'Racing line']
     .map(name => scene.getObjectByName(name)).filter(Boolean);
   const materials = new Set(hidden.filter(o => o.name !== 'Racing line').map(o => o.material));
   for (const material of materials) wetFinish(material, uniforms);
@@ -213,7 +214,8 @@ export function dampRoad({ scene, track, surfaces }, effects) {
     for (let i = 0; i < wheels.length; i++) {
       const { load, projection } = wheels[i];
       const pressure = Math.sqrt(Math.min(1, Math.max(0, load) / 850));
-      const point = speed && pressure && !car.off[i] ? projection : null;
+      let point = speed && pressure && car.off[i] < .5 ? projection : null;
+      if (point?.pit) point = { s: track.L + 2 + point.pit.s, d: track.pit.side * point.pit.d };
       if (paths.contact(i, point, time + 3.4 * speed * pressure)) changed = true;
     }
     if (changed) trail.needsUpdate = true;
@@ -224,6 +226,12 @@ export function dampRoad({ scene, track, surfaces }, effects) {
     uniforms.rainTime.value = quality === 0 ? rainTime : -1;
     budget = quality > 0 ? 0 : ultra ? 1440000 : 440000;
     if (!budget && target) releaseMirror();
+    if (subject.pit) {
+      const { grade, h, nx, ny } = subject.pit;
+      normal.set(-grade * ny, 1, -grade * nx).normalize();
+      position.set(subject.x, h + .02, -subject.y);
+      return;
+    }
     const { X, Y, H, HD, TX, TY, ds, N } = track;
     const k = subject.s / ds, i = Math.floor(k), a = (i + N) % N, b = (a + 1) % N;
     const value = array => array[a] + (array[b] - array[a]) * (k - i);
@@ -237,13 +245,16 @@ export function dampRoad({ scene, track, surfaces }, effects) {
     const canvas = renderer.domElement;
     const scale = Math.min(.5, Math.sqrt(budget / (canvas.width * canvas.height)));
     const width = Math.max(1, Math.round(canvas.width * scale)), height = Math.max(1, Math.round(canvas.height * scale));
-    if (!target) {
+    if (!target || target.width !== width || target.height !== height) {
+      target?.dispose();
       target = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
       });
       target.texture.name = 'Road reflection';
+      // The largest reflection blur is 5.65. Trilinear interpolation also reads level 6.
+      limitMipLevels(renderer, target, 6);
       uniforms.wetMirror.value = target.texture;
-    } else target.setSize(width, height);
+    }
     const shadow = renderer.shadowMap, auto = shadow.autoUpdate, refresh = shadow.needsUpdate;
     try {
       for (let i = 0; i < hidden.length; i++) {
@@ -253,6 +264,8 @@ export function dampRoad({ scene, track, surfaces }, effects) {
       shadow.autoUpdate = shadow.needsUpdate = false;
       renderer.setRenderTarget(target);
       renderer.render(scene, mirror.camera);
+      const gl = renderer.getContext();
+      gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
       uniforms.hasMirror.value = 1;
     } finally {
       renderer.setRenderTarget(null);

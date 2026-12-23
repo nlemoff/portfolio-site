@@ -32,8 +32,10 @@ export function recordDistance(trace, from, to, elapsed, step, a, b, spacing, le
   if (to <= from || to - from > 20) return;
   while (trace.k < trace.t.length) {
     const k = trace.k, distance = Math.min(length, k * spacing);
-    if (distance > to) break;
-    const f = Math.max(0, (distance - from) / (to - from));
+    // After a reverse crossing the car can move forward just behind the
+    // start line. Record a sample only when this step crosses its distance.
+    if (distance < from || distance > to) break;
+    const f = (distance - from) / (to - from);
     trace.t[k] = Math.max(0, elapsed - (1 - f) * step);
     trace.spd[k] = Math.hypot(mix(a.vx, b.vx, f), mix(a.vy, b.vy, f)) * 3.6;
     trace.thr[k] = mix(a.thr, b.thr, f);
@@ -66,7 +68,9 @@ function encodeMotion(data, offset, a, b, t) {
     data.setInt16(wheel, quantize(mix(a.w[i], b.w[i], t) * 32, -32768, 32767));
     data.setUint8(wheel + 2, quantize(mix(a.Fz[i], b.Fz[i], t) / 16, 0, 255));
     const slip = quantize(mix(a.slip[i], b.slip[i], t) * 16, 0, 63);
-    data.setUint8(wheel + 3, slip | (state.off[i] ? 64 : 0) | (state.kerb[i] ? 128 : 0));
+    // The saved format has one bit per surface. Record the surface under most of the tread.
+    const surface = state.off[i] >= .5 ? 64 : state.kerb[i] >= .5 ? 128 : 0;
+    data.setUint8(wheel + 3, slip | surface);
   }
 }
 

@@ -34,6 +34,16 @@ test('A trail crosses the finish line in both directions', () => {
   }
 });
 
+test('The pit lane has its own tire trails past the lap boundary', () => {
+  const paths = waterPaths(1024);
+  paths.contact(0, { s: 1023, d: 0 }, 3);
+  assert.equal(paths.contact(0, { s: 1026, d: 0 }, 3), false);
+  assert.ok(paths.contact(0, { s: 1028, d: 1 }, 3));
+  assert.equal(read(paths, 0, 1027, 1), .5);
+  assert.equal(read(paths, 0, 3, 1), null);
+  assert.equal(paths.contact(0, { s: 5, d: 1 }, 3), false);
+});
+
 test('A tire leaves no trail across a gap, a replay seek, or a reset', () => {
   const paths = waterPaths(1024);
   paths.contact(0, { s: 10, d: 1 }, 3);

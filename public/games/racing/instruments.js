@@ -26,7 +26,15 @@ export function createTrackMap(canvas, track) {
   base.strokeStyle = '#f5f8ff';
   base.stroke();
 
-  // Align the checkered stripe with the start line.
+  if (track.pit) {
+    base.beginPath();
+    for (const row of track.pit.rows) base.lineTo(mapX(row.x), mapY(row.y));
+    base.lineWidth = 4;
+    base.strokeStyle = '#ffcc42';
+    base.stroke();
+  }
+
+  // Align the checkered stripe with the timing line.
   base.translate(mapX(X[0]), mapY(Y[0]));
   base.rotate(-Math.atan2(track.TY[0], track.TX[0]));
   base.fillStyle = '#080f1b';
@@ -40,8 +48,9 @@ export function createTrackMap(canvas, track) {
   ctx.lineWidth = 6;
   ctx.strokeStyle = '#080f1b';
   return (car, ghost) => {
-    ctx.clearRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'copy';
     ctx.drawImage(course, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
     if (ghost) {
       ctx.beginPath();
       ctx.arc(mapX(ghost.x), mapY(ghost.y), 11, 0, 2 * Math.PI);
@@ -59,13 +68,42 @@ export function createTrackMap(canvas, track) {
   };
 }
 
+const pedalKeys = { power: 'W', brake: 'S' };
+const triggers = { power: 'RT', brake: 'LT' };
+const pedalLabels = { power: 'Accelerate', coast: 'Pedals off', brake: 'Brake' };
+const recoveryHints = { Grass: 'Rejoin track', 'Wrong way': 'Turn around', 'Across track': 'Line up', Reverse: 'Select drive' };
+
 export function createInstruments(track, vehicle) {
   const drawMap = createTrackMap(document.getElementById('mapC'), track);
   const speed = document.getElementById('spd');
   const direction = document.getElementById('direction');
   const level = document.getElementById('rpmLevel');
-  let lastSpeed, lastPercent, reverse;
-  return (car, ghost, speedKmh) => {
+  const cue = document.getElementById('lineCue');
+  cue.classList.add('hidden');
+  const pedal = document.getElementById('pedalCue');
+  const key = document.getElementById('cueKey');
+  const apex = document.getElementById('apexSpeed');
+  let lastSpeed, lastPercent, reverse, action, target, reason, device;
+  return (car, ghost, speedKmh, advice, controller) => {
+    // Show the apex speed for a brake zone. Keep it through the turn.
+    const inZone = advice && (advice.bar >= 0 || advice.action === 'brake' || advice.target === target);
+    const apexSpeed = inZone ? advice.target : 0;
+    if (action !== advice?.action || reason !== advice?.reason || target !== apexSpeed || device !== controller) {
+      action = advice?.action;
+      target = apexSpeed;
+      reason = advice?.reason;
+      device = controller;
+      cue.classList.toggle('hidden', !action);
+      if (action) {
+        cue.dataset.action = action;
+        const recovery = action === 'power' && recoveryHints[reason];
+        const keys = device === 'pad' ? triggers : pedalKeys;
+        key.textContent = device === 'wheel' ? '' : keys[action] || '';
+        const backUp = reason === 'Wall ahead' && action === 'brake';
+        pedal.textContent = backUp ? 'Reverse' : recovery ? 'Ease on' : pedalLabels[action];
+        apex.textContent = recovery || reason || (target ? 'Apex ≈ ' + target + ' km/h' : '');
+      }
+    }
     const kmh = Math.round(speedKmh);
     if (kmh !== lastSpeed) {
       speed.textContent = kmh;

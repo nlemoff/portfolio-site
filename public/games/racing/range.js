@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { readMesh } from './scenery.js';
+import { buildHills } from './hills.js';
 import { cascades } from './assets/cascades.js';
 
 // Linear skylight and air color for the four Ridge panoramas.
@@ -10,20 +11,14 @@ const atmosphere = {
   twilight: { sky: [.048, .082, .14], air: [.039, .06, .118], density: .041, glare: 0 },
 };
 
-export function buildRange({ scene, trackId, sky, surfaces }, sun, redraw) {
-  if (trackId !== 'ridge') return;
+export function buildRange(circuit, sun) {
+  const { scene, sky, surfaces } = circuit;
+  if (!surfaces.relief) return;
+  if (circuit.trackId !== 'ridge') return buildHills(circuit, sun);
   const preset = atmosphere[sky.name];
-  const map = new THREE.TextureLoader().load('./assets/cascades.webp', () => {
-    if (!mesh.parent) return;
-    mesh.visible = true;
-    redraw();
-  }, undefined, () => console.warn('Time Trial could not load cascades.webp.'));
-  map.name = 'cascades';
-  map.wrapS = THREE.RepeatWrapping;
-  map.anisotropy = 4;
   const mesh = new THREE.Mesh(readMesh(cascades), new THREE.ShaderMaterial({
     uniforms: {
-      relief: { value: map },
+      relief: { value: surfaces.relief },
       stone: { value: surfaces.stone },
       skylight: { value: preset.sky },
       air: { value: preset.air },
@@ -97,7 +92,8 @@ export function buildRange({ scene, trackId, sky, surfaces }, sun, redraw) {
   }));
   mesh.name = 'North Cascades';
   mesh.scale.set(16384, 4096, 16384);
-  mesh.visible = false;
+  mesh.visible = surfaces.relief.image.width > 1;
   mesh.renderOrder = 9;
   scene.add(mesh);
+  return mesh;
 }

@@ -1,4 +1,5 @@
 import { BufferAttribute } from 'three';
+import { meshBytes } from './geometry.js';
 import { baked } from './assets/occlusion.js';
 
 function rigidParts(body, driver) {
@@ -12,6 +13,10 @@ function rigidParts(body, driver) {
   return parts;
 }
 
+function hashIndices(indices, add) {
+  for (let i = 0; i < indices.length; i++) add(indices[i]);
+}
+
 // Check the triangle order and the positions of the batches before we assign samples to vertices.
 function layout(parts) {
   let hash = 2166136261, count = 0;
@@ -23,9 +28,7 @@ function layout(parts) {
     count += position.count;
     add(position.count);
     add(geometry.index?.count ?? 0);
-    if (geometry.index) {
-      for (const index of geometry.index.array) add(index);
-    }
+    if (geometry.index) hashIndices(geometry.index.array, add);
     // A prime stride samples all axes. Offset the grid to avoid common dimension boundaries.
     for (let i = 0; i < position.array.length; i += 29) add(Math.floor(256 * position.array[i] + .371));
   }
@@ -34,10 +37,10 @@ function layout(parts) {
 
 // Each byte stores six bits of occlusion and a run of one to four identical samples.
 function unpack(encoded, count) {
-  const data = atob(encoded), values = new Uint8Array(count);
+  const data = meshBytes(encoded), values = new Uint8Array(count);
   let offset = 0;
   for (let i = 0; i < data.length; i++) {
-    const code = data.charCodeAt(i), end = offset + 1 + (code >> 6);
+    const code = data[i], end = offset + 1 + (code >> 6);
     values.fill(Math.round((code & 63) * 255 / 63), offset, end);
     offset = end;
   }

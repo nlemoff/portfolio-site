@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateIndexedNormals } from './geometry.js';
 import { wetClearcoat } from './wet-coat.js';
 import { batchParts, disposeGroup } from './graphics.js';
 import { solidSpokes, splitSpoke, sweepSpokes } from './spokes.js';
@@ -157,7 +158,7 @@ function surface(position, uv, indices) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
+  updateIndexedNormals(geometry);
   return geometry;
 }
 
@@ -286,8 +287,9 @@ function monocoque(parent, VP, m, tip) {
   const cowl = 5 * subdivisions, rim = 7;
   const coords = profile.slice(1).reverse().map(([w,y,d]) => [-w,y,-d]).concat(profile);
   const center = profile.length - 1, n = coords.length;
-  const xyz = [], uv = [], indices = [], edge = [];
+  const xyz = [], uv = [], indices = [], edge = [], rows = [];
   for (const [i, [x, w, low, high]] of sections.entries()) {
+    rows.push({ x: Math.fround(x), start: indices.length });
     // Wrap the paint around the shoulder instead of compressing it into the last few millimeters.
     const along = VP.id !== 'sn3' && x > tip - .034 ? x + (.135 - w) * .8 : x;
     for (const [j, [z, y, dist]] of coords.entries()) {
@@ -314,7 +316,7 @@ function monocoque(parent, VP, m, tip) {
       normal.setXYZ(b, x / length, y / length, 0);
     }
   }
-  const tub = mesh(parent, shell, m.shell);
+  const tub = { shell: mesh(parent, shell, m.shell), rows };
   for (const i of [0, cowl]) {
     const [x, w, low, high] = sections[i];
     const ring = i === 0 ? [...coords.slice(0, center - rim + 1), ...coords.slice(center + rim)] : coords;
@@ -370,9 +372,10 @@ function buildWheel(VP, m, exposure) {
   // The split spokes flare to the barrel and leave clearance for the brake caliper.
   const spokes = VP.id === 'sn3' ? 7 : 8;
   const shape = splitSpoke(rim, spokes), solid = solidSpokes(m.rim, spokes);
-  for (let i = 0; i < spokes; i++) {
-    const part = plate(spin, solid, shape.outline, face - .011, .014, shape.bevel);
-    part.rotation.z = i * turn / spokes;
+  const spoke = plate(spin, solid, shape.outline, face - .011, .014, shape.bevel);
+  const position = spoke.position.toArray();
+  for (let i = 1; i < spokes; i++) {
+    mesh(spin, spoke.geometry, solid, position).rotation.z = i * turn / spokes;
   }
   // Keep the stationary brake caliper and the metal rotor visible through the gaps.
   const swept = new THREE.MeshStandardMaterial({
@@ -917,10 +920,29 @@ function undertray(parent, VP, m) {
 
 const mountingPlate = lathe([[.019,-.005], [.019,.003], [.017,.005], [.012,.005], [.011,.001]], 12);
 
-// Intersect each link with the unposed shell once. The two flanges then move with the chassis.
+function linkIntersection({ shell, rows }, inner, outer) {
+  const start = point(outer), axis = point(inner).sub(start);
+  const length = axis.length();
+  const ray = new THREE.Raycaster(start, axis.normalize());
+  // The first hit must lie between the two ends of the link. Otherwise, test the full shell.
+  const left = Math.min(inner[0], outer[0]), right = Math.max(inner[0], outer[0]);
+  let first = 0, last = rows.length - 1;
+  while (first + 1 < last && rows[first + 1].x < left) first++;
+  while (last > first + 1 && rows[last - 1].x > right) last--;
+  const geometry = shell.geometry;
+  try {
+    geometry.setDrawRange(rows[first].start, rows[last].start - rows[first].start);
+    const hit = ray.intersectObject(shell, false)[0];
+    if (hit && hit.distance <= length) return hit;
+  } finally {
+    geometry.setDrawRange(0, Infinity);
+  }
+  return ray.intersectObject(shell, false)[0];
+}
+
+// Fit both flanges to the shell before the chassis moves.
 function shellMount(body, tub, m, inner, outer) {
-  const ray = new THREE.Raycaster(point(outer), point(inner).sub(point(outer)).normalize());
-  const hit = ray.intersectObject(tub, false)[0];
+  const hit = linkIntersection(tub, inner, outer);
   const center = hit.point, normal = hit.normal.normalize();
   const tangent = new THREE.Vector3().crossVectors(up, normal).normalize();
   const plate = mesh(body, mountingPlate, m.chassis, center.toArray());
@@ -1024,8 +1046,10 @@ function followArms(body, wheel, [lower, upper], toe, radius, joint) {
         lift = offset.subVectors(contact, tip).dot(normal) / normal.y;
       }
       if (Math.abs(lift) < .000001 && Math.abs(next - half) < .0000001) break;
-      y += lift;
-      half = next;
+      // Near full extension, a small change in height can reverse the camber correction. Limit both steps.
+      const weight = i >= 3 && y < radius * .5 ? .35 : 1;
+      y += weight * lift;
+      half += weight * (next - half);
     }
   };
 }
@@ -1633,8 +1657,10 @@ function ghostDepth(group) {
   }
 }
 
-export function makeCar(VP, ghost = false, stripes = false, surfaces = {}) {
-  const g = new THREE.Group(), body = new THREE.Group();
+export function* assembleCar(VP, ghost = false, stripes = false, surfaces = {}) {
+  // Three.js applies the depth material only to a scene. Draw the car shadow without the circuit.
+  const g = ghost ? new THREE.Group() : new THREE.Scene();
+  const body = new THREE.Group();
   g.rotation.order = 'YZX';
   g.add(body);
   const ghostMaterial = ghost ? ghostFinish() : null;
@@ -1645,20 +1671,31 @@ export function makeCar(VP, ghost = false, stripes = false, surfaces = {}) {
   const tub = monocoque(body, VP, m, front-.177);
   undertray(body, VP, m);
   const wheelParts = wheelSet(g, VP, m);
+  yield;
   const updateSuspension = suspension(body, VP, m, wheelParts.wheels, tub);
   updateSuspension?.();
   const updateChain = drive(body, VP, m);
+  yield;
   frontWing(body, VP, m, front);
   rearWing(body, VP, m);
   const tsal = rollStructure(body, VP, m);
   batchParts(body);
   const details = [m.steel, m.fastener, m.cable, m.red, tsal.material];
   for (const part of body.children) if (details.includes(part.material)) part.castShadow = false;
+  yield;
   const cockpit = buildCockpit(body, VP, ghostMaterial, surfaces);
   if (ghost) ghostDepth(g);
   else applyCarOcclusion(body, cockpit.driver, VP.id);
   const ride = ghost ? null : createRide(VP);
   return { g, body, ...wheelParts, updateSuspension, updateChain, ride, tsal, ghost, ghostMaterial, ...cockpit };
+}
+
+// A ghost and an in-race paint change need a complete model in the current frame.
+export function makeCar(...args) {
+  const parts = assembleCar(...args);
+  let step;
+  do step = parts.next(); while (!step.done);
+  return step.value;
 }
 
 export function disposeCar(car, surfaces = {}) {

@@ -1,4 +1,16 @@
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
+import { textureQueue } from './texture-queue.js';
+
+// Generate only the levels that the shader can read. Use the renderer's texture cache in r170.
+export function limitMipLevels(renderer, target, lastLevel) {
+  if (THREE.REVISION !== '170' || Math.max(target.width, target.height) < 2 ** (lastLevel + 1)) return;
+  renderer.initRenderTarget(target);
+  const gl = renderer.getContext();
+  const texture = renderer.properties.get(target.texture).__webglTexture;
+  renderer.state.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, lastLevel);
+  renderer.state.unbindTexture();
+}
 
 export function canvasTex(width, height, draw, repeat = false) {
   const canvas = document.createElement('canvas');
@@ -32,16 +44,56 @@ export function prepareWind(shader, time) {
 // Use the color of the material until its texture is available. The circuit also works offline
 // if the browser has only part of the texture set in its cache.
 export function loadSurfaces(renderer, redraw, trackId, lighting) {
-  const loader = new THREE.TextureLoader();
+  const uploads = textureQueue(renderer);
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const files = new THREE.FileLoader().setResponseType('blob');
+  const images = new THREE.ImageLoader();
+  function load(texture, name) {
+    const url = './assets/' + name + '.webp';
+    let current = true;
+    function cancel(event) {
+      // A reset releases the GPU handles. The scene still needs its source images.
+      if (event && renderer.getContext().isContextLost()) return;
+      current = false;
+      texture.removeEventListener('dispose', cancel);
+    }
+    texture.addEventListener('dispose', cancel);
+    function fail(error) {
+      cancel();
+      console.warn('Time Trial could not load ' + name + '.webp.', error);
+    }
+    function ready(image, source) {
+      if (!current) return;
+      cancel();
+      // WebGL cannot resize immutable storage after a draw uses the one-pixel fallback.
+      texture.dispose();
+      texture.image = image;
+      texture.needsUpdate = true;
+      if (source) uploads.queue(texture, source);
+      redraw(texture);
+    }
+    // The offline package embeds images as data URLs. A separate local file can block fetch.
+    const localFile = location.protocol === 'file:' && !files.manager.resolveURL(url).startsWith('data:');
+    if (!globalThis.createImageBitmap || localFile) {
+      images.load(url, ready, undefined, fail);
+      return;
+    }
+    // A Blob lets the bitmap decoder work outside the main thread.
+    files.load(url, source => {
+      if (!current) return;
+      const local = URL.createObjectURL(source);
+      images.load(local, image => {
+        URL.revokeObjectURL(local);
+        ready(image, source);
+      }, undefined, error => {
+        URL.revokeObjectURL(local);
+        fail(error);
+      });
+    }, undefined, fail);
+  }
   function read(name, placeholder, repeat = false, colorSpace = THREE.SRGBColorSpace) {
-    const texture = loader.load('./assets/' + name + '.webp', loaded => {
-      // WebGL cannot resize immutable storage after a frame uses the one-pixel fallback.
-      loaded.dispose();
-      redraw();
-    }, undefined, () => {
-      console.warn('Time Trial could not load ' + name + '.webp.');
-    });
+    const texture = new THREE.Texture();
+    load(texture, name);
     const pixel = document.createElement('canvas');
     pixel.width = pixel.height = 1;
     const context = pixel.getContext('2d');
@@ -75,15 +127,42 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
   const hair = read('hair', 'black', false, THREE.NoColorSpace);
   hair.format = THREE.RedFormat;
   const initial = lightingPreset(trackId, lighting);
+  function panorama(name, placeholder = '#8ab6d5') {
+    const map = read(name, placeholder);
+    // Preload can upload the sampler before the circuit exists.
+    map.wrapS = THREE.RepeatWrapping;
+    return map;
+  }
   function mountains(id, sky, current) {
-    if (id === 'ridge' && sky !== 'alpine') return current ?? read('ridgeline', 'transparent');
+    if (id === 'ridge' && sky !== 'alpine') return current ?? panorama('ridgeline', 'transparent');
     current?.dispose();
     return null;
   }
+  function reliefMap(id, current) {
+    const name = id === 'ridge' ? 'cascades' : id + '-hills';
+    if (current?.name === name) return current;
+    current?.dispose();
+    const map = read(name, '#485663', false, THREE.NoColorSpace);
+    map.wrapS = THREE.RepeatWrapping;
+    map.anisotropy = 4;
+    return map;
+  }
+  function venueMap(id, current) {
+    const name = { monza: 'banking', donington: 'sandstone', michigan: 'canopy', spa: 'woodland' }[id];
+    if (current?.name === name) return current ?? null;
+    current?.dispose();
+    if (name === 'canopy') return read(name, '#e3e3e4');
+    if (name === 'woodland') return read(name, '#454545', true, THREE.NoColorSpace);
+    return name ? read(name, '#9e9280', true) : null;
+  }
   return {
-    sky: read(initial.sky, '#8ab6d5'),
+    setVisible: uploads.setVisible,
+    get decoding() { return uploads.decoding; },
+    sky: panorama(initial.sky),
     probe: read(initial.probe, '#353d47'),
     ridge: mountains(trackId, initial.sky),
+    relief: reliefMap(trackId),
+    venue: venueMap(trackId),
     water: null,
     selectSurface(handling) {
       if (handling === 'damp') {
@@ -96,9 +175,11 @@ export function loadSurfaces(renderer, redraw, trackId, lighting) {
     selectSky(id, choice) {
       const { sky, probe } = lightingPreset(id, choice);
       this.ridge = mountains(id, sky, this.ridge);
+      this.relief = reliefMap(id, this.relief);
+      this.venue = venueMap(id, this.venue);
       if (this.sky.name !== sky) {
         this.sky.dispose();
-        this.sky = read(sky, '#8ab6d5');
+        this.sky = panorama(sky);
       }
       if (this.probe.name !== probe) {
         this.probe.dispose();
@@ -164,10 +245,10 @@ export function disposeGroup(group, { sharedTextures = [], extraMaterials = [], 
 // Each image contains the upper 9/16 of a panorama. The coordinates locate its sun in turns and radians.
 const sourceSun = {
   alpine: { u: .5995, elevation: .719 },
-  meadow: { u: .6028, elevation: .716, horizon: .20 },
+  meadow: { u: .595215, elevation: .836020, intensity: 2 },
   sky:    { u: .6090, elevation: .283 },
   dusk:   { u: .6000, elevation: .041, intensity: 4 },
-  cumulus:{ u: .6000, elevation: .793, intensity: 4, horizon: .31 },
+  cumulus:{ u: .599609, elevation: .661146, intensity: 4 },
   overcast: { u: .466919, elevation: .605155, intensity: 4 },
   amber:    { u: .604614, elevation: .036049, intensity: 4 },
   twilight: { u: .6, elevation: .178093, intensity: .5 },
@@ -323,11 +404,9 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
   const horizon = new THREE.Color(preset.fog);
   const sunlight = new THREE.Color(preset.light);
   scene.fog = new THREE.FogExp2(preset.fog, preset.density);
-  // Each HDR panorama has its sun at 0.6 turns. The texture stores one eighth of the linear radiance.
+  // Each reflection map has its sun at 0.6 turns. The texture stores one eighth of the linear radiance.
   scene.environmentRotation.y = .2 * Math.PI - preset.azimuth;
   scene.environmentIntensity = 8 * (preset.reflection ?? (preset.probe === 'pit-sunset' ? .87 : 1.12));
-  panorama.wrapS = THREE.RepeatWrapping;
-  if (ridge) ridge.wrapS = THREE.RepeatWrapping;
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 40, 20), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     defines: ridge ? { RIDGE_SKYLINE: 1 } : {},
@@ -342,7 +421,7 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
       sunDir: { value: direction },
       offset: { value: offset },
       elevationScale: { value: elevationScale },
-      horizonLift: { value: sunset ? source.elevation - Math.atan(preset.height) : source.horizon ?? 0 },
+      horizonLift: { value: sunset ? source.elevation - Math.atan(preset.height) : 0 },
       radiance: { value: source.intensity ?? 1 },
       warmth: { value: sunlight },
       glow: { value: preset.glow ?? preset.power / 4 },
@@ -371,8 +450,8 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
         vec3 d = normalize(ray);
         float u = .5 + offset + atan(d.z, d.x) / 6.2831853;
         float angle = atan(d.y * elevationScale, length(d.xz));
-        // Keep trees in the source panorama below the track horizon. Preserve the solar elevation.
-        angle += horizonLift * (1. - smoothstep(horizonLift < 0. ? .2 : 0., .70, angle));
+        // Only the sunset panoramas need a shift near the horizon.
+        angle += horizonLift * (1. - smoothstep(.2, .70, angle));
         float v = (.0625 + max(lowest, angle) / 3.14159265) * 16. / 9.;
         // Wrap the horizontal derivatives across the panorama seam.
         vec2 uv = vec2(u, v), dx = dFdx(uv), dy = dFdy(uv);
@@ -464,6 +543,47 @@ export function lightCircuit(scene, trackId, { sky: panorama, probe, ridge }, li
   return { update, release, sun, lightSpray };
 }
 
+// A box or rod can share its texture coordinates only with parts that have the same finish.
+export function fixedParts(material, mapFinish) {
+  const parts = new THREE.Group();
+  const up = new THREE.Vector3(0, 1, 0);
+  const boxes = new Map(), rods = new Map();
+  function mount(geometry, center) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(...center);
+    parts.add(mesh);
+    return mesh;
+  }
+  function part(name, geometry, center, front) {
+    mapFinish(name, geometry, front);
+    return mount(geometry, center);
+  }
+  function box(name, size, center, front) {
+    const key = `${name}:${size}:${front}`;
+    let geometry = boxes.get(key);
+    if (!geometry) {
+      geometry = new THREE.BoxGeometry(...size);
+      mapFinish(name, geometry, front);
+      boxes.set(key, geometry);
+    }
+    return mount(geometry, center);
+  }
+  function rod(name, radius, start, end, segments = 12) {
+    const a = new THREE.Vector3(...start), b = new THREE.Vector3(...end);
+    const length = a.distanceTo(b);
+    const key = `${name}:${radius}:${length}:${segments}`;
+    let geometry = rods.get(key);
+    if (!geometry) {
+      geometry = new THREE.CylinderGeometry(radius, radius, length, segments);
+      mapFinish(name, geometry);
+      rods.set(key, geometry);
+    }
+    const mesh = mount(geometry, a.clone().lerp(b, .5).toArray());
+    mesh.quaternion.setFromUnitVectors(up, b.sub(a).normalize());
+  }
+  return { parts, mount, part, box, rod };
+}
+
 // Merge fixed parts in local space. Keep the wheel hubs, steering, and other moving groups separate.
 export function batchParts(group) {
   const materials = new Map();
@@ -475,20 +595,39 @@ export function batchParts(group) {
   const point = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
   for (const [material, parts] of materials) {
     if (parts.length < 2) continue;
-    const pos = [], normals = [], uv = [], index = [];
+    // Write directly to the GPU attribute buffers. The largest batches contain thousands of parts.
+    let vertices = 0, indexCount = 0;
+    for (const { geometry } of parts) {
+      vertices += geometry.attributes.position.count;
+      indexCount += geometry.index?.count ?? geometry.attributes.position.count;
+    }
+    const pos = new Float32Array(vertices * 3), normals = new Float32Array(vertices * 3);
+    const uv = new Float32Array(vertices * 2);
+    const index = vertices > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+    let base = 0, cursor = 0;
     for (const part of parts) {
       part.updateMatrix();
       normalMatrix.getNormalMatrix(part.matrix);
       const mirrored = part.matrix.determinant() < 0;
-      const base = pos.length / 3;
       const { position, normal, uv: coords } = part.geometry.attributes;
+      // Copy packed float coordinates together. Other formats need the attribute getters.
+      const packed = coords?.isBufferAttribute && coords.itemSize === 2 && coords.array instanceof Float32Array;
+      if (packed) uv.set(coords.array, 2 * base);
       for (let i = 0; i < position.count; i++) {
+        const offset = base + i;
+        const j = 3 * offset;
         point.fromBufferAttribute(position, i).applyMatrix4(part.matrix);
-        pos.push(point.x, point.y, point.z);
+        pos[j] = point.x;
+        pos[j + 1] = point.y;
+        pos[j + 2] = point.z;
         point.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
-        normals.push(point.x, point.y, point.z);
-        if (coords) uv.push(coords.getX(i), coords.getY(i));
-        else uv.push(0, 0);
+        normals[j] = point.x;
+        normals[j + 1] = point.y;
+        normals[j + 2] = point.z;
+        if (coords && !packed) {
+          uv[2 * offset] = coords.getX(i);
+          uv[2 * offset + 1] = coords.getY(i);
+        }
       }
       const indices = part.geometry.index;
       const count = indices ? indices.count : position.count;
@@ -496,15 +635,18 @@ export function batchParts(group) {
         const a = indices ? indices.getX(i) : i;
         const b = indices ? indices.getX(i + 1) : i + 1;
         const c = indices ? indices.getX(i + 2) : i + 2;
-        index.push(base + a, base + (mirrored ? c : b), base + (mirrored ? b : c));
+        index[cursor++] = base + a;
+        index[cursor++] = base + (mirrored ? c : b);
+        index[cursor++] = base + (mirrored ? b : c);
       }
+      base += position.count;
       group.remove(part);
     }
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setIndex(index);
+    geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = parts.some(part => part.castShadow);
     mesh.receiveShadow = parts.some(part => part.receiveShadow);

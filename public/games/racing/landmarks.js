@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { canvasTex, randomSequence } from './graphics.js';
 import { marshalClearings } from './marshal.js';
 import { prepareMichiganEvent } from './michigan-event.js';
+import { buildSpeedway } from './speedway.js';
+import { banking } from './banking.js';
+import { roggia } from './roggia.js';
+import { parabolica } from './parabolica.js';
+import { parkBridge, viewingBank } from './park.js';
 
 const steel = 0x474f54, silver = 0xb7bec0, ivory = 0xefece0, iron = 0x212930;
 
@@ -28,6 +33,7 @@ function structure(group, cube, material, draw) {
     add(color);
   }
   draw({ group, box, beam });
+  if (!parts.length) return;
   const tint = new THREE.Color(), mesh = new THREE.InstancedMesh(cube, material, parts.length);
   parts.forEach(({ color, matrix }, i) => {
     mesh.setMatrixAt(i, matrix);
@@ -154,6 +160,10 @@ function lodgeRoof(group, roof) {
     c.fillStyle = '#251815';
     for (let x = 0; x < w; x += 24) c.fillRect(x, 288, 2, 32);
   });
+  lodgePanels(group, new THREE.MeshLambertMaterial({ map }), roofFaces());
+}
+
+function roofFaces() {
   const faces = [];
   for (const side of [-1, 1]) {
     const x = 8.4 * side, z = 5.12 * side, end = 7.5 * side;
@@ -161,7 +171,7 @@ function lodgeRoof(group, roof) {
     faces.push([[[x, 5.87, z], [-x, 5.87, z], [-x, 10.08, 0], [x, 10.08, 0]], [0, 0, 1, 0, 1, .08, 0, .08]]);
     faces.push([[[end, 6.79, side * 4], [end, 6.79, -side * 4], [end, 10.08, 0]], [0, 0, 1, 0, .5, .08]]);
   }
-  lodgePanels(group, new THREE.MeshLambertMaterial({ map }), faces);
+  return faces;
 }
 
 function lodgeGlass(random) {
@@ -188,8 +198,8 @@ function lodgeGlass(random) {
   return new THREE.MeshStandardMaterial({ map, roughness: .27, metalness: .3 });
 }
 
-function lodgeWindows({ group, box }, wall, timber, random) {
-  const material = lodgeGlass(random);
+function lodgeWindows({ group, box, glazing, lintel }, wall, timber, random) {
+  const material = glazing ?? lodgeGlass(random);
   const panes = [];
   let lastPane = 0;
   function pane(corners, index) {
@@ -217,6 +227,10 @@ function lodgeWindows({ group, box }, wall, timber, random) {
           lastPane = (lastPane + 2 + Math.floor(random() * 5)) % 8;
           pane([glass(-.55, -.73), glass(.55, -.73), glass(.55, .73), glass(-.55, .73)], lastPane);
           box(ivory, point(u, y, face - .115), size(.055, 1.48, .095));
+          if (lintel) {
+            box(lintel, point(u, y + .91, face + .015), size(1.58, .18, .18));
+            box(ivory, point(u, y + .28, face - .105), size(1.14, .058, .084));
+          }
           box(timber, point(u, y - .83, face - .02), size(1.42, .09, .35));
         }
         box(wall, point((edge + span) / 2, y, face - .12), size(span - edge, 1.64, .24));
@@ -255,12 +269,12 @@ function lodgeBase({ box, ground }, stone) {
 const lodgeStone = 0x938779, lodgeBrick = 0x994e38;
 
 function lodge(parts, wall, roof, length) {
-  const { box, beam, group, ground } = parts;
+  const { box, beam, group, ground, timber = 0x57382c, covering = lodgeRoof } = parts;
   group.scale.x = length / 15;
-  const timber = 0x57382c, stone = lodgeStone;
+  const stone = lodgeStone;
   lodgeBase(parts, stone);
   box(timber, [0, 4.04, 0], [15.22, .22, 8.2]);
-  lodgeRoof(group, roof);
+  covering(group, roof);
   lodgeWindows(parts, wall, timber, randomSequence(473 * length));
   for (const side of [-1, 1]) {
     box(iron, [0, 5.99, side * 5.1], [16.85, .26, .18]);
@@ -550,6 +564,239 @@ function ridgeLodge(parts) {
   lodgePanels(group, ridgeFinish(), faces);
 }
 
+// All three houses use the same slate, tile, brick, and limestone atlas.
+function ardennesAtlas() {
+  const random = randomSequence(1297);
+  const map = canvasTex(1024, 896, (c, w) => {
+    function courses(top, bottom, width, height, colors) {
+      // Group blocks by color. Each course shares one path for the highlights.
+      const blocks = colors.slice(1).map(() => new Path2D());
+      const lips = new Path2D();
+      c.fillStyle = colors[0];
+      c.fillRect(0, top, w, bottom - top);
+      for (let y = top; y < bottom; y += height) {
+        for (let x = -random() * width; x < w;) {
+          const length = width * (.89 + .22 * random());
+          const block = blocks[Math.floor(random() * blocks.length)];
+          block.rect(x, y, length - 1, height - .9);
+          x += length;
+        }
+        lips.rect(0, y + height - 2, w, .9);
+      }
+      blocks.forEach((block, i) => {
+        c.fillStyle = colors[i + 1];
+        c.fill(block);
+      });
+      c.fillStyle = '#f4eee42a';
+      c.fill(lips);
+      const shade = c.createLinearGradient(0, top, 0, bottom);
+      for (const [v, alpha] of [[0, .66], [.18, .08], [.52, 0], [.93, .13], [1, .36]]) {
+        shade.addColorStop(v, 'rgba(17,19,22,' + alpha + ')');
+      }
+      c.fillStyle = shade;
+      c.fillRect(0, top, w, bottom - top);
+    }
+    courses(0, 192, 21, 6, ['#262b30', '#424852', '#555864', '#4b525b', '#5c6166']);
+    courses(192, 384, 17, 8, ['#5d392b', '#a14c31', '#a95842', '#91432d', '#964231']);
+    courses(384, 576, 16, 4, ['#956b59', '#a85946', '#bd6c50', '#ac5a42', '#8c4637']);
+    courses(576, 736, 17, 5, ['#2f3944', '#616b75', '#505c62', '#636b72', '#565e67']);
+    courses(736, 864, 27, 8, ['#575048', '#79746e', '#938d84', '#7e7c77', '#a4998d']);
+    c.fillStyle = '#f1e4cb';
+    c.fillRect(800, 736, 224, 128);
+    c.fillStyle = '#b89a6b37';
+    for (let i = 0; i < 530; i++) c.fillRect(800 + random() * 224, 736 + random() * 126, 3, 1.5);
+    c.fillStyle = '#493327';
+    c.fillRect(0, 864, 1024, 32);
+    c.fillStyle = '#241d17';
+    for (let x = 0; x < w; x += 15) c.fillRect(x, 864, 1.5, 32);
+    const glass = c.createLinearGradient(0, 736, 0, 805);
+    glass.addColorStop(0, '#16191e');
+    glass.addColorStop(.33, '#63727a');
+    glass.addColorStop(1, '#1e272a');
+    c.fillStyle = glass;
+    c.fillRect(800, 736, 105, 70);
+    c.fillStyle = '#1a2818';
+    c.fillRect(512, 864, 512, 32);
+    const leaves = ['#25452b', '#475c2c', '#6e833c', '#b1ac6a', '#aa1830', '#d53528', '#fdc9a4'];
+    for (let i = 0; i < 830; i++) {
+      c.fillStyle = leaves[Math.floor(random() * (i < 650 ? 4 : 7))];
+      c.fillRect(512 + 509 * random(), 864 + random() * (i < 650 ? 30 : 20), 2 + 9 * random(), 2 + 5 * random());
+    }
+    c.fillStyle = '#1c3932';
+    c.fillRect(804, 808, 216, 52);
+    c.strokeStyle = '#d4ac71';
+    c.lineWidth = 1.5;
+    c.strokeRect(809, 813, 206, 42);
+    c.fillStyle = '#f8e6b5';
+    c.font = 'bold 26px Georgia, serif';
+    c.textAlign = 'center';
+    c.fillText('LA SOURCE', 912, 843, 190);
+  });
+  return new THREE.MeshLambertMaterial({ map });
+}
+
+function ardennesHouses() {
+  const finish = ardennesAtlas(), glazing = lodgeGlass(randomSequence(711));
+  const { position, normal } = new THREE.BoxGeometry().attributes;
+  return (kind, length, depth = 8) => parts => {
+    const { group, box, beam } = parts;
+    group.scale.z = depth / 8;
+    const villa = kind === 'villa', inn = kind === 'inn', cottage = kind === 'cottage';
+    const timber = villa ? 0xe1c8a5 : inn ? 0x274038 : 0x523124;
+    const roof = cottage ? 0x873927 : 0x3b424a, lintel = inn ? 0xe4cfac : 0xcdc0aa;
+    const faces = [], wall = 0xf2e6cd;
+    function surface(points, pixels) {
+      const uv = [];
+      for (const [x, y] of pixels) uv.push(x / 1024, 1 - y / 896);
+      faces.push([points, uv]);
+    }
+    function cover() {
+      for (const [corners, uv] of roofFaces()) {
+        const top = uv[1] === .1;
+        const pixels = corners.map((_, i) => [4 + uv[2 * i] * (top ? 1016 : 500), top
+          ? (cottage ? 396 : 204) - uv[2 * i + 1] * 200 : 891 - uv[2 * i + 1] * 240]);
+        surface(corners, pixels);
+      }
+    }
+    // The courses line up across the windows and turn at each corner.
+    function masonry(color, center, size, rotation) {
+      if (color !== wall && color !== lodgeStone && color !== lodgeBrick) return box(color, center, size, rotation);
+      for (let j = 0; j < position.count; j += 4) {
+        if (color === wall) {
+          // The glass closes the openings. Omit interior faces and the hidden bed joints.
+          if (normal.getY(j) && size[1] === 1.64) continue;
+          if (center[0] * normal.getX(j) < 0 && size[0] < .25) continue;
+          if (center[2] * normal.getZ(j) < 0 && size[2] < .25) continue;
+        }
+        const corners = [j + 2, j + 3, j + 1, j].map(i => [center[0] + size[0] * position.getX(i),
+          center[1] + size[1] * position.getY(i), center[2] + size[2] * position.getZ(i)]);
+        const pixels = corners.map(([x, y, z]) => {
+          const u = normal.getX(j) ? z : x;
+          if (color === lodgeStone) {
+            const v = normal.getY(j) ? z - center[2] : y;
+            return [400 + u * 48, THREE.MathUtils.clamp(789 - v * 21, 741, 859)];
+          }
+          if (color === lodgeBrick) return [512 + u * 60, 569 - (y - 6.7) * 28];
+          if (inn) return [964 + u * 7, 803 - y * 9];
+          return [512 + u * 62, villa ? 579 - y * 28 : 740 - y * 23];
+        });
+        surface(corners, pixels);
+      }
+    }
+    // The dormer roof meets the main slope under the valley flashing.
+    function dormer(x, half) {
+      const rise = 1 + half * .43;
+      const peak = 8.13 + rise, row = cottage ? 194 : 2;
+      box(timber, [x, 7.43, 3.2], [half * 2, 1.63, 2.03]);
+      surface([[x - half, 8.24, 4.215], [x + half, 8.24, 4.215], [x, peak, 4.215]],
+        [[912, 799], [1016, 799], [966, 741]]);
+      const glass = half - .23;
+      surface([[x - glass, 6.99, 4.23], [x + glass, 6.99, 4.23], [x + glass, 8.08, 4.23], [x - glass, 8.08, 4.23]],
+        [[807, 801], [896, 801], [896, 741], [807, 741]]);
+      for (const y of [6.96, 7.73, 8.1]) box(ivory, [x, y, 4.27], [glass * 2 + .1, .074, .115]);
+      const bays = 2 * Math.ceil(glass);
+      for (let i = -bays; i <= bays; i += 2) box(ivory, [x + i / bays * glass, 7.53, 4.27], [.081, 1.2, .11]);
+      box(lintel, [x, 6.88, 4.28], [half * 2, .12, .43]);
+      for (const side of [-1, 1]) {
+        const edge = x + side * (half + .24);
+        const plane = [[x, peak, 4.57], [edge, 8.13, 4.57], [edge, 8.13, 0], [x, peak, 0]];
+        const pixels = [[0, row], [0, row + 94], [275, row + 94], [275, row]];
+        if (side < 0) { plane.reverse(); pixels.reverse(); }
+        surface(plane, pixels);
+        surface(plane.slice().reverse().map(([u, y, z]) => [u, y - .08, z]), [[9, 892], [154, 892], [154, 867], [9, 867]]);
+        box(timber, [edge, 8.08, 3.61], [.12, .15, 2]);
+        beam(timber, [x, peak, 4.56], [edge, 8.13, 4.56], .15);
+        beam(iron, [x, peak + .07, (10.32 - peak) / .822], [edge, 8.2, 2.66], .08);
+        beam(timber, [x, 8.25, 4.26], [x + side * half * .55, 8.28 + rise * .39, 4.26], .11);
+      }
+      box(timber, [x, 8.13 + rise / 2, 4.26], [.105, rise, .11]);
+      box(steel, [x, peak, 2.38], [.18, .18, 4.48]);
+    }
+
+    // Each slate course follows the change of pitch below the lantern.
+    function lantern() {
+      const x = -5.65;
+      box(timber, [x, 9.59, 0], [2.65, 1.31, 2.8]);
+      for (const y of [11.18, 12.23]) box(steel, [x, y, 0], [1.5, .13, 1.65]);
+      box(iron, [x, 11.48, 0], [1.2, 1.49, 1.36]);
+      for (const side of [-1, 1]) {
+        for (const z of [-.68, .68]) box(lintel, [x + side * .6, 11.6, z], [.12, 1.56, .13]);
+        for (let i = 0; i < 6; i++) {
+          box(0x47515c, [x, 11.25 + i * .16, side * .7], [1.11, .085, .105]);
+          box(0x47515c, [x + side * .62, 11.25 + i * .16, 0], [.095, .085, 1.21]);
+        }
+      }
+      const profile = [[1.65, 10.24], [1.31, 10.58], [.95, 10.99], [.8, 11.19], [.8, 12.24], [1.04, 12.31],
+        [.75, 12.63], [.49, 13.11], [.23, 13.81], [.052, 14.65]];
+      function corner(side, [radius, y]) {
+        return [x + (side % 4 < 2 ? 1 : -1) * radius * .88, y, (side === 1 || side === 2 ? -1 : 1) * radius];
+      }
+      for (let i = 1; i < profile.length; i++) {
+        if (i === 4) continue;
+        for (let side = 0; side < 4; side++) {
+          const a = corner(side, profile[i - 1]), b = corner(side + 1, profile[i - 1]);
+          const c = corner(side + 1, profile[i]), d = corner(side, profile[i]);
+          surface([a, b, c, d], [a, b, c, d].map((p, j) => [512 + (j === 1 || j === 2 ? 1 : -1) * 40 * Math.abs(p[2]), 600 - p[1] * 40]));
+          beam(steel, a, d, .049);
+        }
+      }
+      box(0xb99358, [x, 14.8, 0], [.076, .74, .076]);
+    }
+
+    // The geraniums overhang the steel boxes and cast a shadow on the wall.
+    function planter(x, y, z, side) {
+      const point = (u, v, depth) => [x + side * depth, y + v, z - side * u];
+      box(iron, point(0, 0, .21), [.43, .21, 1.46]);
+      box(lintel, point(0, .1, .23), [.46, .048, 1.52]);
+      const row = (i, v, d) => {
+        const span = (i - 5) / 5;
+        return point(.79 * span, v + .053 * Math.cos(i * 3.6 + z) - .09 * span ** 4, d - .17 * span ** 6);
+      };
+      for (let i = 0; i < 10; i++) {
+        const u = 531 + i * 47;
+        const a = row(i, .37, .32), b = row(i + 1, .37, .32);
+        surface([row(i, .03, .53), row(i + 1, .03, .53), b, a], [[u, 892], [u + 47, 892], [u + 47, 865], [u, 865]]);
+        surface([a, b, row(i + 1, .07, .04), row(i, .07, .04)], [[u, 865], [u + 47, 865], [u + 47, 892], [u, 892]]);
+      }
+    }
+
+    lodge({ ...parts, timber, lintel, glazing, covering: cover, box: masonry }, wall, roof, length);
+    if (villa) {
+      lantern();
+      dormer(-.74, 1.12);
+    } else if (inn) {
+      dormer(0, 2.4);
+      box(timber, [0, 4.67, 5.085], [5.17, 1.09, .16]);
+      surface([[-2.49, 4.18, 5.19], [2.49, 4.18, 5.19], [2.49, 5.16, 5.19], [-2.49, 5.16, 5.19]],
+        [[805, 859], [1019, 859], [1019, 809], [805, 809]]);
+    } else {
+      for (const x of [-4.8, -.96]) dormer(x, 1.17);
+    }
+    // The road approaches the short gable before it reaches the gallery.
+    for (const side of [-1, 1]) {
+      const x = 7.53 * side;
+      box(iron, [7.49 * side, 7.73, 0], [.064, .82, 1.25]);
+      for (const y of [7.31, 8.15]) box(lintel, [x, y, 0], [.22, .098, 1.48]);
+      for (const z of [-.66, .66]) box(timber, [x, 7.73, z], [.15, .79, .094]);
+      for (const y of [1.91, 4.11, 6.31]) box(lintel, [x, y, 0], [.15, .12, 8.26]);
+      for (const z of [-3.72, 3.72]) {
+        box(timber, [x, 4, z], [.16, 4.72, .31]);
+        if (villa) {
+          for (let i = 0; i < 8; i++) box(lintel, [x, 1.51 + i * .66, z], [.21, .29, .61]);
+        }
+      }
+      for (const z of [-2, 0, 2]) {
+        if (side < 0) planter(x, 4.14, z, side);
+        for (const y of [2.82, 5.1]) {
+          for (const offset of [-.69, .69]) box(lintel, [x, y, z + offset], [.13, 1.76, .103]);
+          if (villa) box(lintel, [x + .056 * side, y + .95, z], [.13, .29, .24]);
+        }
+      }
+    }
+    lodgePanels(group, finish, faces);
+  };
+}
+
 function stadiumLights({ box, beam }) {
   box(0x8a8d89, [0, .42, 0], [1.1, 2.9, 1.1]);
   // Taper each leg up to the service platform. Alternate the diagonal braces.
@@ -579,47 +826,6 @@ function stadiumLights({ box, beam }) {
     box(silver, [0, y + .29, z - .42], [6.53, .065, .54], [-.46, 0, 0]);
     for (let i = -3; i <= 3; i++) {
       box(0xe7e6d8, [i * .92, y - .12, z - .23], [.73, .68, .16], [-.46, 0, 0]);
-    }
-  }
-}
-
-// The old oval spans the approach to the chicane. Keep both piers beyond the catch fences.
-function banking({ box, beam, ground }) {
-  const concrete = 0xb5aea0, edge = 0x8e897f;
-  // Keep the bank angle across the full width. The deck, rails, and piers follow the same arc.
-  const bend = z => (z / 56) ** 2;
-  for (let i = 0; i < 16; i++) {
-    const z = -52.5 + 7 * i;
-    const dx = bend(z + 3.5) - bend(z - 3.5);
-    const yaw = Math.atan2(dx, 7), span = Math.hypot(dx, 7) + .032;
-    function member(color, x, y, width, height, tilt = 0) {
-      box(color, [bend(z) + x * Math.cos(yaw), y, z - x * Math.sin(yaw)], [width, height, span], [0, yaw, tilt]);
-    }
-    member(concrete, 0, 8.72, 13.16, .75, -.31);
-    for (const side of [-1, 1]) {
-      const x = 6.15 * side, y = 8.72 - x * .32;
-      member(edge, x, y - .63, .57, 1.21);
-      member(concrete, x, y + .4, .54, .67);
-      for (const h of [.85, 1.16]) member(steel, x, y + h, .14, .12);
-    }
-    for (let rib = -2; rib <= 2; rib++) member(0x736f67, rib * 2, 8.05 - rib * .64, .46, .96);
-    if (i) box(edge, [bend(z - 3.5), 8.32, z - 3.5], [13.09, .099, .11], [0, yaw, -.31]);
-  }
-  for (const side of [-1, 1]) {
-    const x = 6.15 * side, y = 8.72 - x * .32;
-    for (let z = -55; z <= 55; z += 2.5) box(steel, [bend(z) + x, y + .89, z], [.12, .84, .15]);
-    for (const d of [19, 31, 43, 55]) {
-      const z = d * side, offset = bend(z);
-      box(concrete, [offset, 7.93, z], [12.8, 1, 1.34], [0, 0, -.31]);
-      for (const column of [-4.86, 4.86]) {
-        const top = 7.88 - column * .32, center = column + offset;
-        const grade = ground(center, z);
-        box(edge, [center, (top + grade) / 2, z], [1.12, top - grade, 1.17]);
-        box(concrete, [center, grade, z], [1.84, 1.6, 1.97]);
-        box(edge, [center, grade + .77, z], [1.54, .22, 1.67]);
-        const inner = column * .53;
-        beam(concrete, [center, top - 2.3, z], [inner + offset, 7.75 - inner * .32, z], .68);
-      }
     }
   }
 }
@@ -677,7 +883,7 @@ function radar({ group, box, beam }) {
   group.add(dome);
 }
 
-export function buildLandmarks({ scene, trackId, land }) {
+export function buildLandmarks({ scene, trackId, track, land, surfaces }) {
   const cube = new THREE.BoxGeometry();
   const material = new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (ctx, w, h) => {
     const random = randomSequence(273);
@@ -690,15 +896,15 @@ export function buildLandmarks({ scene, trackId, land }) {
   }) });
   const clearings = [];
   marshalClearings(trackId, land, clearings);
-  land.inLandmark = (x, y, radius) => clearings.some(contains => contains(x, y, radius));
-  // Positive offset is left of the road. Keep the entire tree crown outside the footprint.
-  function site(sample, offset, footprint, model, turn = 0) {
-    const { x, y, h, yaw } = land.at(sample, offset);
+  land.inLandmark = (x, y, radius) => track.pit?.clearance(x, y, radius)
+    || clearings.some(contains => contains(x, y, radius));
+  // Keep the entire tree crown outside the footprint.
+  function place({ x, y, h, yaw }, footprint, model) {
     const group = new THREE.Group();
-    group.position.set(x, offset ? land.groundHeight(x, y) : h, -y);
-    group.rotation.y = yaw + turn;
+    group.position.set(x, h, -y);
+    group.rotation.y = yaw;
     if (footprint) {
-      const cos = Math.cos(group.rotation.y), sin = Math.sin(group.rotation.y);
+      const cos = Math.cos(yaw), sin = Math.sin(yaw);
       clearings.push((a, b, r) => Math.abs((a - x) * cos + (b - y) * sin) < footprint[0] + r
         && Math.abs((b - y) * cos - (a - x) * sin) < footprint[1] + r);
     }
@@ -709,20 +915,57 @@ export function buildLandmarks({ scene, trackId, land }) {
     structure(group, cube, material, parts => model({ ...parts, ground }));
     scene.add(group);
   }
+  // Positive offsets go left. A span across the road uses the road height.
+  function site(sample, offset, footprint, model, turn = 0) {
+    const { x, y, h, yaw } = land.at(sample, offset);
+    place({ x, y, h: offset ? land.groundHeight(x, y) : h, yaw: yaw + turn }, footprint, model);
+  }
+  // Scale the distance from the finish line. Keep the road clearances and building dimensions in meters.
+  const sample = meters => Math.round(meters * track.scale / track.ds);
+  function mapped(meters, offset, yaw, footprint, model) {
+    const { x, y } = land.at(sample(meters), offset);
+    place({ x, y, h: land.groundHeight(x, y), yaw }, footprint, model);
+  }
   if (trackId === 'ridge') {
     site(114, 37, [12, 10], ridgeLodge);
     site(125, 50, null, parts => balloon(parts, 44, ['#eba126', '#fcc857', '#152e50']));
     site(693, -70, null, parts => balloon(parts, 50, ['#c94229', '#df5b32', '#932b28']));
   } else if (trackId === 'michigan') {
     prepareMichiganEvent(land, clearings);
+    buildSpeedway({ scene, land }, clearings);
     for (const k of [60, 108, 169, 222, 291, 449]) site(k, -28, [6, 4], stadiumLights);
   } else if (trackId === 'spa') {
-    site(72, 30, [12, 9], parts => lodge(parts, 0xe9dcc5, 0x53565b, 17), -.24);
-    site(359, 32, [11, 8], parts => lodge(parts, 0xc68d70, 0x4e545b, 12), .56);
-    site(845, 26, [11, 8], parts => lodge(parts, 0xd9d5c8, 0xaf4536, 15), -.35);
+    const house = ardennesHouses();
+    if (track.pit) {
+      mapped(390.5, 28, -.35, [12, 9], house('inn', 17));
+      mapped(1052, -26, .75, [11, 8], house('villa', 12));
+      // The small footprint keeps the steps on the steep bank above the chicane.
+      mapped(6729, 27, -.53, [7, 6], house('cottage', 8, 4.4));
+      return;
+    }
+    site(72, 30, [12, 9], house('inn', 17), -.24);
+    site(359, 32, [11, 8], house('villa', 12), .56);
+    site(845, 26, [11, 8], house('cottage', 15), -.35);
   } else if (trackId === 'monza') {
-    site(510, 0, [8, 57], banking, -.13);
+    if (track.pit) {
+      site(sample(1874), 0, [5, 21], roggia);
+      site(sample(3607.4), 0, [9, 57], parts => banking(parts, surfaces.venue), -.013);
+      // Set the deck from the road height. The posts extend down to the lower ground.
+      place({ ...land.at(sample(5103), 21), yaw: -3.12 }, [19, 10], parabolica);
+      return;
+    }
+    site(241, 0, [5, 21], roggia);
+    site(510, 0, [9, 57], parts => banking(parts, surfaces.venue), -.13);
+    site(720, 21, [19, 10], parabolica, -.19);
   } else if (trackId === 'donington') {
+    if (track.pit) {
+      site(sample(450), 32, [8, 9], radar);
+      mapped(1395, 31, -2.205, [23, 23], parts => parkBridge(parts, surfaces.venue));
+      site(sample(1455), -35, [27, 16], viewingBank, Math.PI);
+      return;
+    }
     site(426, 35, [8, 9], radar);
+    site(634, 29, [23, 23], parts => parkBridge(parts, surfaces.venue), 1.87);
+    site(675, -40, null, viewingBank, Math.PI - .12);
   }
 }

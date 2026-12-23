@@ -418,6 +418,7 @@ body.touch.driving #corner { opacity: 1; }
 .close:hover, .eyebrow { color: var(--gold); }
 .information h2 { margin: .14em 0 .35em; font: italic 900 3em/1 'Barlow Condensed', sans-serif; text-transform: uppercase; }
 .information p { margin: .8em 0 0; font-size: .95em; color: #c0cbd9; }
+.map-credit a { color: var(--gold); }
 #raceSetup h3 { margin: 1.25em 0 .55em; text-transform: uppercase; letter-spacing: .1em; font-size: .87em; }
 #raceSetup p { margin-top: .6em; }
 .setup-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7em; }
@@ -433,8 +434,8 @@ body.touch.driving #corner { opacity: 1; }
   border: 1px solid #ffffff3b;
   border-radius: .3em;
 }
-.setup-choices .btn[data-handling] { flex-direction: column; justify-content: start; align-items: start; }
-.setup-choices [data-handling] b { font: 700 1.42em/1 'Barlow Condensed', sans-serif; text-transform: uppercase; }
+.setup-choices .btn:is([data-handling], [data-layout]) { flex-direction: column; justify-content: start; align-items: start; }
+.setup-choices :is([data-handling], [data-layout]) b { font: 700 1.42em/1 'Barlow Condensed', sans-serif; text-transform: uppercase; }
 .setup-choices .btn span { color: #dce3ee; font-weight: 500; }
 .setup-choices .btn:hover { background: #ffffff15; }
 .setup-choices [aria-pressed="true"] { border-color: var(--gold); background: #ffbf2612; }

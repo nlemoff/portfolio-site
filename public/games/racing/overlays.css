@@ -147,6 +147,15 @@
 
 #pause .opts b { color: var(--gold); font-weight: 700; }
 #pause [aria-pressed="false"] b { color: var(--muted); }
+#lineHelp {
+  margin-top: 1em;
+  border-top: 1px solid var(--rule);
+  padding-top: .85em;
+  font-size: .86em;
+}
+#lineHelp .guide-key { justify-content: space-between; gap: .3em; }
+#lineHelp p { margin: .48em 0 0; color: #c6d3e5; line-height: 1.32; }
+#pause:has(#oLine[aria-pressed="false"]) #lineHelp { display: none; }
 #oLine:has(+ #oPad.hidden) { grid-column: 1 / -1; }
 #oPad::after { content: "›"; font-size: 1.4em; line-height: .8; }
 
@@ -254,7 +263,10 @@
   .race-overlay .race-panel { padding: .95em 1.15em; }
   .race-overlay .menu { margin-top: .8em; }
   #pause h2 { font-size: 3.5em; }
-  #pause h3 { margin-top: 1.2em; }
+  #pause .menu svg, #pause .menu kbd { display: none; }
+  #pause .menu { flex-direction: row; flex-wrap: nowrap; margin-top: .6em; }
+  #pause .menu .btn { justify-content: center; padding: .4em .2em; font-size: 1.1em; }
+  #pause h3 { margin: .8em 0 .44em; }
   #setup h2 { font-size: 2em; }
   #suCheck { gap: .34em; margin-top: .45em; }
   #setup .sucode { margin-top: .56em; padding-top: .56em; }
@@ -285,21 +297,23 @@
   #setup .chk:has(input) { grid-template-columns: 1fr; gap: .35em; }
 }
 
-@media (max-height: 360px) {
-  #pause .menu svg, #pause .menu kbd { display: none; }
-  #pause .menu { flex-direction: row; flex-wrap: nowrap; margin-top: .6em; }
-  #pause .menu .btn { justify-content: center; padding: .4em .2em; font-size: 1.1em; }
-  #pause h3 { margin: .8em 0 .44em; }
+@media (max-height: 320px) {
+  #lineHelp { margin-top: .45em; padding-top: .35em; }
+  #lineHelp p { display: none; }
+}
+
+@media (max-height: 295px) {
+  #pause { padding: 4px 8px; }
+  #pause .race-label, #pause kbd, #pause h3 { display: none; }
+  #pause h2 { font-size: 2em; }
+  #pause .menu .btn { min-height: 24px; font-size: 1em; }
+  #pause .opts { margin-top: .4em; gap: 3px; }
+  #pause .opts .btn { min-height: 24px; padding-block: .32em; }
+  #lineHelp { margin-top: .3em; padding-top: 0; border: 0; }
 }
 
 @media (max-height: 265px) {
-  #pause { padding: 4px 8px; }
-  #pause .race-label, #pause kbd, #results kbd { display: none; }
-  #pause h2 { font-size: 2.15em; }
-  #pause .menu .btn { min-height: 24px; font-size: 1em; }
-  #pause h3 { margin: .45em 0 .25em; }
-  #pause .opts { gap: 3px; }
-  #pause .opts .btn { min-height: 24px; padding-block: .32em; }
+  #results kbd { display: none; }
   #results { padding: 4px 6px; }
   #results .race-label { display: none; }
   #results .race-panel { padding: .55em .72em; }
