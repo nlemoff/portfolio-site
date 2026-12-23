@@ -39,6 +39,9 @@ The closest arrows give the current pedal cue. Green means accelerate, yellow me
 The white bar marks the estimated brake point at your current speed. The apex speed is an estimate in km/h.
 With both Assists and Driver aid off, W and S apply gradual pressure. Hold Shift with a pedal key for full travel.
 
+Connect a controller and press a button on it. Select **Controller settings** in the title screen or the pause menu to tune the steering, pedals, vibration, and buttons.
+The game reduces the steering angle as the speed rises. The browser saves the settings on that computer. Use Chrome or Edge for a PlayStation controller on Windows.
+
 The game loads the racing lines and vehicle limits from [tables.js](public/games/racing/tables.js) to reduce startup time.
 After you change a circuit or the vehicle model, run `node art/racing_tables.mjs` to rebuild the tables.
 Run `node --test tests/racing/tables.test.mjs` to check the saved values against the model.

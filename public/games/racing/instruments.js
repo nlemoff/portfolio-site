@@ -69,7 +69,6 @@ export function createTrackMap(canvas, track) {
 }
 
 const pedalKeys = { power: 'W', brake: 'S' };
-const triggers = { power: 'RT', brake: 'LT' };
 const pedalLabels = { power: 'Accelerate', coast: 'Pedals off', brake: 'Brake' };
 const recoveryHints = { Grass: 'Rejoin track', 'Wrong way': 'Turn around', 'Across track': 'Line up', Reverse: 'Select drive' };
 
@@ -84,6 +83,7 @@ export function createInstruments(track, vehicle) {
   const key = document.getElementById('cueKey');
   const apex = document.getElementById('apexSpeed');
   let lastSpeed, lastPercent, reverse, action, target, reason, device;
+  // `controller` is 'wheel', the names of a controller's pedal buttons, or empty for a keyboard.
   return (car, ghost, speedKmh, advice, controller) => {
     // Show the apex speed for a brake zone. Keep it through the turn.
     const inZone = advice && (advice.bar >= 0 || advice.action === 'brake' || advice.target === target);
@@ -97,7 +97,7 @@ export function createInstruments(track, vehicle) {
       if (action) {
         cue.dataset.action = action;
         const recovery = action === 'power' && recoveryHints[reason];
-        const keys = device === 'pad' ? triggers : pedalKeys;
+        const keys = device?.power ? device : pedalKeys;
         key.textContent = device === 'wheel' ? '' : keys[action] || '';
         const backUp = reason === 'Wall ahead' && action === 'brake';
         pedal.textContent = backUp ? 'Reverse' : recovery ? 'Ease on' : pedalLabels[action];

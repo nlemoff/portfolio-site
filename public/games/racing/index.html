@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="./overlays.css">
 <link rel="stylesheet" href="./review.css">
 <link rel="stylesheet" href="./photo.css">
+<link rel="stylesheet" href="./controller.css">
 <script type="importmap">{"imports":{"three":"/games/vendor/three.module.min.js"}}</script>
 <link rel="modulepreload" href="/games/vendor/three.module.min.js">
 <link rel="modulepreload" href="./assets/plants.js">
@@ -181,6 +182,37 @@
   <form method="dialog"><button class="btn go" id="setupDone">Done</button></form>
 </dialog>
 
+<dialog id="padSettings" class="information" aria-labelledby="padHeading">
+  <form method="dialog"><button class="btn close" aria-label="Close controller settings">×</button></form>
+  <div class="pad-live">
+    <div class="eyebrow" id="padName"></div>
+    <h2 id="padHeading">Controller</h2>
+    <div aria-hidden="true">
+      <svg viewBox="0 0 100 60"><path id="padCurve"/><circle id="padDot" r="3" cy="60"/></svg>
+      <div>
+        <div class="pad-meter"><span>Steering</span><i><b id="padSteer"></b></i></div>
+        <div class="pad-meter"><span>Throttle</span><i><b id="padThr"></b></i></div>
+        <div class="pad-meter"><span>Brake</span><i><b id="padBrk"></b></i></div>
+      </div>
+    </div>
+    <p id="padAngles"></p>
+  </div>
+  <div class="setup-choices pad-presets" role="group" aria-label="Steering preset">
+    <button class="btn" data-preset="smooth"><b>Smooth</b></button>
+    <button class="btn" data-preset="standard"><b>Standard</b></button>
+    <button class="btn" data-preset="direct"><b>Direct</b></button>
+  </div>
+  <div id="padRows"></div>
+  <h3>Buttons</h3>
+  <div class="setup-choices" id="padButtons"></div>
+  <p id="padSaved" role="status"></p>
+  <form method="dialog" class="menu">
+    <button class="btn" type="button" id="padWheel">This is a wheel</button>
+    <button class="btn" type="button" id="padReset">Reset all</button>
+    <button class="btn go">Done</button>
+  </form>
+</dialog>
+
 <dialog id="compare" class="information" aria-labelledby="compareHeading">
   <form method="dialog"><button class="btn close" aria-label="Close comparison">×</button></form>
   <div class="eyebrow">Formula Electric at Berkeley</div>
@@ -224,7 +256,7 @@
   <p>Use the pause menu to change assists or turn on the driver aid. Auto adjusts the resolution. Ultra adds live reflections and supports up to 4K.</p>
   <p>Spa, Monza, and Donington use scaled routes and elevations. A lap through the pits does not count.</p>
   <p class="map-credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="./assets/CREDITS.md" target="_blank" rel="noopener">Terrain and licenses</a></p>
-  <p id="padHint" class="hidden">Use the left stick to steer. Use RT and LT to drive. Select a car with LB and RB. Press X for the line, Y for the camera, and Start to pause.</p>
+  <p id="padHint" class="hidden"></p>
 </dialog>
 
 <div id="pause" class="ov race-overlay hidden" role="dialog" aria-labelledby="pauseHead">
@@ -481,6 +513,8 @@ import { copySample, lapRecorder, recordDistance, valueAtDistance } from './tele
 import { openReview } from './review.js';
 import { roadProfile, tireLoads, tireSurface } from './road.js';
 import { createDriveline, DELTA_MAX, frontWheelAngle, rollingForce } from './driveline.js';
+import { buttonName, cleanSettings, isPlayStation, shapeBrake, shapeStick, shapeThrottle, stickLimit, stickSteer } from './controller.js';
+import { createControllerMenu } from './controller-menu.js';
 
 /* ---------------------------------------------------------------- utilities */
 const $ = id => document.getElementById(id);
@@ -593,6 +627,7 @@ if (prefs.layout !== 'legacy') prefs.layout = 'mapped';
 if (!Object.hasOwn(recordPrefix, prefs.handling)) prefs.handling = 'original';
 if (!['overcast', 'sunset', 'floodlights'].includes(prefs.lighting)) prefs.lighting = 'circuit';
 prefs.rain = prefs.rain === true;
+prefs.pad = cleanSettings(prefs.pad);
 function saveSettings(key, data) {
   try {
     localStorage.setItem(key, JSON.stringify(data));
@@ -2139,19 +2174,20 @@ addEventListener('message', e => { if (e.data === 'nl:pause') { releaseKeys(); s
 addEventListener('mousedown', () => window.focus());
 
 /* ---------------------------------------------------------------- gamepads and wheels
-   Standard-mapping pads (Xbox/PlayStation/etc.) work out of the box: left stick steers, RT/LT are
-   throttle/brake, Start pause, Back/Select restart, Y camera, X racing line, LB/RB car (title), d-pad/B/A menus.
+   Standard-mapping pads (Xbox/PlayStation/etc.) work out of the box: left stick steers, LB/RB select a car,
+   d-pad/B/A use the menus. Controller settings change the other buttons, the steering and the pedals.
    Wheels report a non-standard layout that differs per model and OS, so "Wheel setup" learns which
    axis is steering and each pedal (and their rest/full values) by watching the driver use them.
    Bindings are stored per device id. */
-const PAD = { steer: 0, steerDeg: 0, thr: 0, brake: 0, kind: '', index: -1 };
+const PAD = { steer: 0, steerDeg: 0, thr: 0, brake: 0, kind: '', index: -1, raw: { steer: 0, brake: 0 }, keys: { power: 'RT', brake: 'LT' } };
 let binds = {}; try { binds = JSON.parse(localStorage.getItem(KEY + '-pads')) || {}; } catch (e) {}
 function saveBinds() { return saveSettings(KEY + '-pads', binds); }
 const bval = b => !b ? 0 : typeof b === 'object' ? b.value : +b;
 const chVal = (p, t, i) => t === 'b' ? bval(p.buttons[i]) : (p.axes[i] ?? 0);
 const norm = (p, b) => { const d = b.full - b.rest; return d ? (chVal(p, b.t, b.i) - b.rest) / d : 0; };
 const pedal = (p, b) => { const x = clamp(norm(p, b), 0, 1); return x < 0.04 ? 0 : (x - 0.04) / 0.96; };
-const stick = (x, dz) => { const a = Math.abs(x); return a < dz ? 0 : Math.sign(x) * ((a - dz) / (1 - dz)) ** 1.4; };
+// A PlayStation controller is never a wheel. An older version offered only the wheel setup, so ignore that data.
+const isWheel = p => p.mapping !== 'standard' || !!(binds[p.id] && !isPlayStation(p.id));
 function listPads() {
   try {
     return navigator.getGamepads ? [...navigator.getGamepads()].filter(p => p?.connected) : [];
@@ -2163,17 +2199,42 @@ function listPads() {
 }
 function pickPad(pads) {
   if (SU.on) return pads.find(p => p.index === SU.pad) || null;
-  return pads.find(p => binds[p.id]) || pads.find(p => p.mapping === 'standard') || pads[0];
+  return pads.find(p => p.index === chosenPad) || pads.find(p => binds[p.id] && isWheel(p)) || pads.find(p => p.mapping === 'standard') || pads[0];
+}
+// With a wheel and a controller connected, the last device to press a button drives.
+let chosenPad = -1;
+const heldButtons = new Map();
+function choosePad(pads) {
+  const pressed = [];
+  for (const p of pads) {
+    const before = heldButtons.get(p.index), now = p.buttons.map(b => bval(b) > .5);
+    if (before && now.some((down, i) => down && !before[i])) pressed.push(p.index);
+    heldButtons.set(p.index, now);
+  }
+  if (SU.on || !pressed.length) return;
+  const current = pickPad(pads)?.index;
+  if (!pressed.includes(current)) {
+    chosenPad = pressed[0];
+    padUI();
+    resimForDevice();
+  }
 }
 function readPad(p) {
-  const bd = binds[p.id], std = p.mapping === 'standard', b = p.buttons;
-  PAD.index = p.index; PAD.kind = bd || !std ? 'wheel' : 'pad';
+  const wheel = isWheel(p), bd = wheel && binds[p.id], std = p.mapping === 'standard', b = p.buttons;
+  PAD.index = p.index; PAD.kind = wheel ? 'wheel' : 'pad';
   const act = {};
   if (std) {
-    PAD.steer = -stick(p.axes[0] || 0, 0.1); PAD.thr = bval(b[7]); PAD.brake = bval(b[6]);
+    const { buttons } = prefs.pad, down = i => bval(b[i]) > 0.5;
     const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
-    Object.assign(act, { start: bval(b[9]) > 0.5, restart: bval(b[8]) > 0.5, confirm: bval(b[0]) > 0.5, back: bval(b[1]) > 0.5, cam: bval(b[3]) > 0.5, line: bval(b[2]) > 0.5, prevCar: bval(b[4]) > 0.5, nextCar: bval(b[5]) > 0.5,
-      up: bval(b[12]) > 0.5 || ay < -0.6, down: bval(b[13]) > 0.5 || ay > 0.6, left: bval(b[14]) > 0.5 || ax < -0.6, right: bval(b[15]) > 0.5 || ax > 0.6 });
+    PAD.raw = { steer: ax, brake: bval(b[buttons.brake]) };
+    PAD.steer = -shapeStick(ax, prefs.pad);
+    PAD.thr = shapeThrottle(bval(b[buttons.throttle]), prefs.pad);
+    PAD.brake = shapeBrake(PAD.raw.brake, prefs.pad);
+    // Moving the stick to test it must not move between the controller settings.
+    const nav = padMenu.open ? 0 : 1;
+    Object.assign(act, { start: down(buttons.start), restart: down(buttons.restart), cam: down(buttons.cam), line: down(buttons.line),
+      confirm: down(0), back: down(1), prevCar: down(4), nextCar: down(5),
+      up: down(12) || ay * nav < -0.6, down: down(13) || ay * nav > 0.6, left: down(14) || ax * nav < -0.6, right: down(15) || ax * nav > 0.6 });
   } else { PAD.steer = clamp(-(p.axes[0] || 0), -1, 1); PAD.steerDeg = PAD.steer * (prefs.wheelRot || 900) / 2; PAD.thr = PAD.brake = 0; }
   if (bd) {
     if (bd.steer) PAD.steer = -clamp(norm(p, bd.steer), -1, 1);
@@ -2216,6 +2277,12 @@ function padAction(a) {
   }
   const ov = curOverlay(), live = G.mode === 'racing' || G.mode === 'countdown' || G.mode === 'done';
   const dialog = document.querySelector('dialog[open]');
+  if (padMenu.open) {
+    if (a === 'back') dialog.close();
+    else if (a === 'confirm') { if (dialog.contains(document.activeElement)) document.activeElement.click(); }
+    else if (['up', 'down', 'left', 'right'].includes(a)) padMenu.navigate(a);
+    return;
+  }
   if (dialog) {
     const interactive = dialog.id === 'raceSetup' || dialog.id === 'review';
     if (a === 'back' || (a === 'confirm' && !interactive)) dialog.close();
@@ -2242,8 +2309,28 @@ function padAction(a) {
 }
 document.addEventListener('focusout', e => { if (e.target.classList) e.target.classList.remove('pf'); });
 function padRumble(m, ms) {
-  if (PAD.kind !== 'pad') return;
+  m *= prefs.pad.vibration / 100;
+  if (PAD.kind !== 'pad' || !m) return;
   try { const p = navigator.getGamepads()[PAD.index], va = p && p.vibrationActuator; if (va && va.playEffect) va.playEffect('dual-rumble', { duration: ms, strongMagnitude: m, weakMagnitude: Math.min(1, m * 1.4) }).catch(() => {}); } catch (e) {}
+}
+
+const padMenu = createControllerMenu({
+  load: () => prefs.pad,
+  save(settings) {
+    prefs.pad = cleanSettings(settings);
+    padUI();
+    return savePrefs();
+  },
+  limitAt: speed => stickLimit(keyLock(speed), prefs.pad) * 180 / Math.PI,
+  aided: () => prefs.aid,
+  rumble: padRumble,
+  openWheel: openSetup,
+});
+function openPadSettings() {
+  const p = pickPad(listPads());
+  if (!p) return;
+  if (isWheel(p)) openSetup();
+  else padMenu.show({ id: p.id, canBeWheel: !isPlayStation(p.id) });
 }
 
 /* wheel setup: watch for the channel the driver moves, record where it rests and how far it goes */
@@ -2391,7 +2478,7 @@ function bindSetupButtons() {
     }
     endSetup();
   });
-  btn('tPad', openSetup); btn('oPad', openSetup);
+  btn('tPad', openPadSettings); btn('oPad', openPadSettings);
   $('suRot').addEventListener('change', () => { prefs.wheelRot = clamp(+$('suRot').value || 900, 90, 2520); $('suRot').value = prefs.wheelRot; savePrefs(); });
   $('ffbGain').addEventListener('input', () => { prefs.ffbGain = +$('ffbGain').value; savePrefs(); });
   $('ffbInv').addEventListener('change', () => { prefs.ffbInv = $('ffbInv').checked; savePrefs(); });
@@ -2541,14 +2628,22 @@ function padUI() {
   const pads = listPads(), any = pads.length > 0, p = any ? pickPad(pads) : null;
   const unbound = p && p.mapping !== 'standard' && !binds[p.id];
   $('tPadRow').classList.toggle('hidden', !any); $('oPad').classList.toggle('hidden', !any);
-  const label = unbound ? 'Set up your wheel' : 'Wheel setup';
+  const pad = p && !isWheel(p);
+  const label = pad ? 'Controller settings' : unbound ? 'Set up your wheel' : 'Wheel setup';
+  $('oPad').textContent = label;
   $('tPad').classList.toggle('go', !!unbound);
   $('tPad').querySelector('span').textContent = label;
   $('tPad').setAttribute('aria-label', label);
   $('tPad').title = label;
-  $('padHint').classList.toggle('hidden', !(p && p.mapping === 'standard'));
+  $('padHint').classList.toggle('hidden', !pad);
+  if (pad) {
+    const { buttons } = prefs.pad, name = action => buttonName(p.id, buttons[action]);
+    PAD.keys = { power: name('throttle'), brake: name('brake') };
+    $('padHint').textContent = `Use the left stick to steer. Use ${name('throttle')} and ${name('brake')} to drive. Select a car with ${buttonName(p.id, 4)} and ${buttonName(p.id, 5)}. Press ${name('line')} for the line, ${name('cam')} for the camera, and ${name('start')} to pause.`;
+  }
 }
-let padRaf = 0, padPrev = {};
+let padRaf = 0, padPrev = {}, padHold = 0;
+const MENU_ACTIONS = ['confirm', 'back', 'up', 'down', 'left', 'right', 'prevCar', 'nextCar'], MENU_BUTTONS = [0, 1, 12, 13, 14, 15];
 function padTick() {
   padRaf = 0;
   const pads = listPads();
@@ -2559,6 +2654,7 @@ function padTick() {
     return;
   }
   padRaf = requestAnimationFrame(padTick);
+  choosePad(pads);
   const p = pickPad(pads);
   if (!p) return;
   // A button held outside the arcade must not start a race when it returns to view.
@@ -2570,14 +2666,32 @@ function padTick() {
   }
   if (SU.on) { Object.assign(PAD, { steer: 0, thr: 0, brake: 0 }); setupTick(p); padPrev = { start: true, restart: true, confirm: true, back: true }; return; }
   const act = readPad(p);
-  for (const a in act) { if (act[a] && !padPrev[a]) padAction(a); }
+  if (padMenu.open) {
+    padMenu.live(PAD);
+    if (padMenu.capturing) {
+      padMenu.captureButton(p.buttons.flatMap((b, i) => bval(b) > .5 ? [i] : []));
+      padPrev = act;
+      return;
+    }
+    // Hold the d-pad to keep moving a slider.
+    const held = act.left ? 'left' : act.right ? 'right' : '', now = performance.now();
+    if (!held || !padPrev[held]) padHold = now + 400;
+    else if (now > padHold && document.activeElement.type === 'range') { padHold = now + 40; padMenu.navigate(held); }
+  }
+  // An assigned button can also be a menu button. Use the menu action in a menu and the assigned action on track.
+  const menu = PAD.kind === 'pad' && !!(replay || curOverlay() || document.querySelector('dialog[open]'));
+  for (const a in act) {
+    if (!act[a] || padPrev[a]) continue;
+    if (PAD.kind === 'pad' && (MENU_ACTIONS.includes(a) ? !menu : menu && (MENU_BUTTONS.includes(prefs.pad.buttons[a]) || (G.mode === 'title' && [4, 5].includes(prefs.pad.buttons[a]))))) continue;
+    padAction(a);
+  }
   padPrev = act;
 }
 // the line doesn't depend on the device; refresh the title (bindings, previews) when one connects
 function resimForDevice() { if (G.mode === 'title' && !SU.on) { refreshSim(); paintLine(); refreshTitle(); } }
 function padStart() { padUI(); if (!padRaf) padRaf = requestAnimationFrame(padTick); resimForDevice(); }
 addEventListener('gamepadconnected', padStart);
-addEventListener('gamepaddisconnected', () => { padUI(); resimForDevice(); if (SU.on && !listPads().some(p => p.index === SU.pad)) endSetup(); });
+addEventListener('gamepaddisconnected', e => { heldButtons.delete(e.gamepad?.index); if (e.gamepad?.index === chosenPad) chosenPad = -1; padUI(); resimForDevice(); if (SU.on && !listPads().some(p => p.index === SU.pad)) endSetup(); });
 
 /* full screen: our own button, or the house's button that full-screens the iframe */
 const FS_IN = '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>';
@@ -3395,7 +3509,7 @@ function inputs(dt, remaining = 1) {
   const digital = !!(ks || kt || kb) || PAD.kind !== 'pad';
   // driving aid on: keyboard (or a gamepad) goes through the virtual driver; keys win while held
   if (prefs.aid) {
-    const it = digital ? { digital, steer: ks, thr: kt ? 1 : 0, brake: kb ? 1 : 0 } : { digital, steer: PAD.steer, thr: PAD.thr, brake: PAD.brake };
+    const it = digital ? { digital, steer: ks, thr: kt ? 1 : 0, brake: kb ? 1 : 0 } : { digital, steer: clamp(PAD.steer * prefs.pad.sensitivity / 100, -1, 1), thr: PAD.thr, brake: PAD.brake };
     const demand = virtualDriver(dt, it, envFor(VP.id));
     // A brake ramp can continue after the driver releases the reverse control.
     if (isSimulation()) demand.reversePedal = it.thr ? 0 : it.brake;
@@ -3420,8 +3534,10 @@ function inputs(dt, remaining = 1) {
     return { delta: RAWK.d, thr: kt ? 1 : 0, brake: kb ? 1 : 0 };
   }
   RAWK.keyboard = false;
-  RAWK.d = PAD.steer * DELTA_MAX;
-  return { delta: RAWK.d, thr: PAD.thr, brake: PAD.brake };
+  const slide = car.vx > 3 ? Math.atan2(car.vy, car.vx) : 0;
+  RAWK.d = stickSteer(RAWK.d, PAD.steer, keyLock(Math.hypot(car.vx, car.vy)), slide, prefs.pad, dt);
+  // Brake strength limits braking only. Reverse keeps the full trigger travel.
+  return { delta: RAWK.d, thr: PAD.thr, brake: PAD.brake, reversePedal: isSimulation() && PAD.brake ? PAD.raw.brake : undefined };
 }
 const RAWK = { d: 0, keyboard: false, holdSeconds: 0, returnTime: 0 };
 // A held key approaches the steering angle for full cornering grip at this speed.
@@ -3670,7 +3786,7 @@ function tick(now) {
   rain?.update(camera, { time: frameTime, speed: v, height: canvas.height, quality, view, lightSpray: circuitLight.lightSpray });
   if (!parked) {
     const cue = prefs.line && G.mode === 'racing' && !G.photo ? guide.update(car, G.t) : null;
-    updateInstruments(subject, gpos, v * 3.6, cue, PAD.kind);
+    updateInstruments(subject, gpos, v * 3.6, cue, PAD.kind === 'pad' ? PAD.keys : PAD.kind);
   }
   if (G.toastT > 0) {
     G.toastT -= running ? dt : 0;
@@ -3729,7 +3845,7 @@ bindSetupButtons(); if (listPads().length) padStart();
 $('title').removeAttribute('aria-busy');
 window.__racing = {
   get audioReady() { return AU.vehicle?.ready; },
-  readPad, poseDriver, openSetup, G, car, VP, CARS, PAD, SU, binds: () => binds, driveLap, virtualDriver, vdReset, VD,
+  readPad, poseDriver, openSetup, padMenu, keyLock, G, car, VP, CARS, PAD, SU, binds: () => binds, driveLap, virtualDriver, vdReset, VD,
   FFB, packReport, ffbTorque, inputs, syncWheels, PEAK, TY, motorForce, physStep, placeCar, applyCar, selectCar,
   SIM, lapSim, renderer, camera, rebuildCar, STATS, PREVIEW, envFor, ENV,
   get store() { return store; }, get prefs() { return prefs; }, get T() { return T; }, get RL() { return RL; },
