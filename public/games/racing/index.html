@@ -251,7 +251,7 @@
   <div class="guide-key"><span>Accelerate</span><span>Pedals off</span><span>Brake</span></div>
   <p>Follow the arrows through the turn. Their color shows what to do now. On yellow, release both pedals and keep steering.</p>
   <p>The white bar shows where you may need to brake at your current speed. Brake when the arrows turn red. Apex shows the estimated speed at the tightest part of the turn.</p>
-  <p>After a spin, release both pedals. Wait until the car stops sliding. When you see Ease on, use short presses of W without Shift. Steer back toward the track. To back away from a wall, hold S.</p>
+  <p>After a spin, release both pedals. Wait until the car stops sliding. When you see Ease on, use short presses of W without Shift. Steer back toward the track. To reverse, stop, release the brake, then press it again.</p>
   <p>With assists and the driver aid off, the pedal keys apply pressure gradually. They reduce power on grass. Hold Shift with a pedal key for full throttle or maximum braking.</p>
   <p>Use the pause menu to change assists or turn on the driver aid. Auto adjusts the resolution. Ultra adds live reflections and supports up to 4K.</p>
   <p>Spa, Monza, and Donington use scaled routes and elevations. A lap through the pits does not count.</p>
@@ -1283,7 +1283,7 @@ function advanceCar(dt, inp, free) {
     ? c.delta - .5 * travel * Math.min(1, Math.abs(travel) / travelLimit)
     : c.delta;
   // Require a near stop before a brake command can select reverse after a spin.
-  const canReverse = simulation ? v < 0.6 && !inp.brakeOnly : c.vx < 0.6;
+  const canReverse = !inp.brakeOnly && (simulation ? v : c.vx) < 0.6;
   const reversePedal = inp.reversePedal ?? (simulation ? inp.brake : Number(inp.brake > 0));
   if (reversePedal && !inp.thr && canReverse) { c.revT += dt; if (c.revT > 0.3) c.rev = true; } else c.revT = 0;
   if (c.rev && (inp.thr || c.vx > 1 || (simulation && inp.brakeOnly))) c.rev = false;
@@ -1331,7 +1331,7 @@ function advanceCar(dt, inp, free) {
     // At low speed, a sideways slide can accumulate tire deflection without limit.
     // Shorten the relaxation length past peak slip. At rest, retain the elastic response.
     const roll = Math.abs(vl);
-    if (simulation && roll < TY.vLow && Math.abs(vt) > roll * peakLateralSlip) {
+    if (roll < TY.vLow && Math.abs(vt) > roll * peakLateralSlip) {
       const rolling = Math.min(TY.vLow, Math.abs(vt) / peakLateralSlip);
       const length = TY.sigma * (1 - (rolling - roll) / TY.vLow);
       c.alr[i] = (length * c.alr[i] + dt * vt) / (length + dt * rolling);
@@ -3482,7 +3482,19 @@ if ('IntersectionObserver' in window) {
   }).observe(document.body);
 }
 
+// Reverse needs a new press of the brake with the car stopped. A brake that the driver holds through a spin
+// or to a standstill only brakes.
+let reverseReady = null;
 function inputs(dt, remaining = 1) {
+  const demand = driverInputs(dt, remaining);
+  if (!demand.brake) reverseReady = null;
+  else {
+    reverseReady ??= car.rev || Math.hypot(car.vx, car.vy) < .6;
+    if (!reverseReady) demand.brakeOnly = true;
+  }
+  return demand;
+}
+function driverInputs(dt, remaining) {
   if (G.mode !== 'racing') return { thr: 0, brakeOnly: true, brake: G.mode === 'done' ? 0.35 : 0, delta: G.mode === 'done' ? clamp(-car.d * 0.05 - wrapA(car.psi - Math.atan2(T.TY[car.idx], T.TX[car.idx])) * 1.2, -1, 1) * 0.25 : 0 };
   let ks = Number(touchKeys.has('ArrowLeft')) - Number(touchKeys.has('ArrowRight'));
   let kt = touchKeys.has('ArrowUp'), kb = touchKeys.has('ArrowDown'), fullPedal = false;
@@ -3535,7 +3547,7 @@ function inputs(dt, remaining = 1) {
   }
   RAWK.keyboard = false;
   const slide = car.vx > 3 ? Math.atan2(car.vy, car.vx) : 0;
-  RAWK.d = stickSteer(RAWK.d, PAD.steer, keyLock(Math.hypot(car.vx, car.vy)), slide, prefs.pad, dt);
+  RAWK.d = stickSteer(RAWK.d, PAD.steer, keyLock(Math.hypot(car.vx, car.vy)), slide, car.r, prefs.pad, dt);
   // Brake strength limits braking only. Reverse keeps the full trigger travel.
   return { delta: RAWK.d, thr: PAD.thr, brake: PAD.brake, reversePedal: isSimulation() && PAD.brake ? PAD.raw.brake : undefined };
 }

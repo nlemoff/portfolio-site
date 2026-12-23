@@ -38,10 +38,13 @@ test('Speed sensitivity, slides and steering speed set the wheel angle', () => {
   assert.equal(stickLimit(grip, { ...s, speed: 0 }), DELTA_MAX);
   assert.ok(stickLimit(grip, { ...s, sensitivity: 50 }) < .051);
   const instant = { ...s, response: 100 };
-  assert.ok(Math.abs(stickSteer(0, 1, grip, .2, instant, 1 / 240) - .3) < 1e-9);
-  assert.ok(Math.abs(stickSteer(0, -1, grip, .2, instant, 1 / 240) + .1) < 1e-9);
+  assert.ok(Math.abs(stickSteer(0, 1, grip, .2, 0, instant, 1 / 240) - .3) < 1e-9);
+  assert.ok(Math.abs(stickSteer(0, -1, grip, .2, 0, instant, 1 / 240) + .1) < 1e-9);
+  // The extra lock goes away as the car turns back.
+  assert.ok(Math.abs(stickSteer(0, 1, grip, .2, 1, instant, 1 / 240) - .2) < 1e-9);
+  assert.ok(Math.abs(stickSteer(0, 1, grip, .2, 3, instant, 1 / 240) - .1) < 1e-9);
   let angle = 0, steps = 0;
-  while (angle < grip - 1e-9) { angle = stickSteer(angle, 1, grip, 0, s, 1 / 240); steps++; }
+  while (angle < grip - 1e-9) { angle = stickSteer(angle, 1, grip, 0, 0, s, 1 / 240); steps++; }
   assert.ok(steps > 24 && steps < 34); // 0.12 s
 });
 
@@ -197,4 +200,72 @@ test('The last device to press a button drives', async t => {
   assert.equal(await kind(), 'pad');
   await press(10, 1);
   assert.equal(await kind(), 'wheel');
+});
+
+test('A brake held through a spin stops the car, and a second press selects reverse', async t => {
+  const { page } = await openGame(t);
+  const results = await page.evaluate(() => {
+    const { inputs, car, G, readPad, physStep, placeCar, syncWheels, prefs } = window.__racing;
+    const pad = window.pads[0];
+    const drive = (seconds, brake) => {
+      pad.buttons[6].value = brake;
+      readPad(pad);
+      let reversed = false;
+      for (let i = 0; i < seconds * 240; i++) {
+        physStep(1 / 240, inputs(1 / 240), true);
+        reversed ||= car.rev;
+      }
+      return { reversed, speed: Math.hypot(car.vx, car.vy), vx: car.vx };
+    };
+    return ['original', 'simulation', 'damp'].map(handling => {
+      prefs.handling = handling;
+      placeCar(0, 0);
+      G.mode = 'racing';
+      drive(.1, 0);
+      Object.assign(car, { vx: 3, vy: 12, r: -2.5 });
+      syncWheels();
+      const held = drive(4, 1);
+      drive(.1, 0);
+      return { held, again: drive(1.5, 1) };
+    });
+  });
+  for (const { held, again } of results) {
+    assert.equal(held.reversed, false);
+    assert.ok(held.speed < .1, String(held.speed));
+    assert.ok(again.reversed && again.vx < -1);
+  }
+});
+
+test('Late and heavy counter-steer still catches most slides', async t => {
+  const { page } = await openGame(t);
+  const caught = await page.evaluate(() => {
+    const { inputs, car, G, readPad, physStep, placeCar, syncWheels, prefs } = window.__racing;
+    const pad = window.pads[0];
+    let caught = 0, total = 0;
+    G.mode = 'racing';
+    for (prefs.handling of ['original', 'damp']) for (const speed of [10, 16, 24]) for (const slide of [.15, .3, .5]) for (const yaw of [.6, 1.5]) {
+      placeCar(0, 0);
+      pad.axes[0] = 0;
+      readPad(pad);
+      inputs(1);
+      Object.assign(car, { vx: speed * Math.cos(slide), vy: speed * Math.sin(slide), r: -yaw });
+      syncWheels();
+      const seen = [];
+      let spun = false;
+      for (let i = 0; i < 720 && !spun; i++) {
+        const angle = Math.atan2(car.vy, car.vx);
+        spun = Math.abs(angle) > 1.4 && Math.hypot(car.vx, car.vy) > 1;
+        seen.push(angle);
+        // Full stick toward the slide, 0.2 s late.
+        const past = seen[i - 48] ?? 0;
+        pad.axes[0] = Math.abs(past) > .08 ? -Math.sign(past) : 0;
+        readPad(pad);
+        physStep(1 / 240, inputs(1 / 240), true);
+      }
+      total++;
+      if (!spun) caught++;
+    }
+    return caught / total;
+  });
+  assert.ok(caught > .8, String(caught));
 });
